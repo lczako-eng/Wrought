@@ -20,6 +20,7 @@ import {
   addDays, daysBetween, sayWeight, sayLength, kgToLb, humanDuration, supabase,
   insertEvents, withEffectiveTypes, macroSplit,
 } from './lib/wrought.js';
+import { reconcileHealthTotals } from './lib/host-health.js';
 import { parseQuickAdd } from './lib/quickadd.js';
 import { activityBurn } from './lib/activity.js';
 
@@ -312,7 +313,7 @@ export const handler = async (event) => {
       .eq('user_id', user.id).gte('local_date', from).lte('local_date', before)
       .then(r => r.data || []),
     supabase.from('wrought_metrics')
-      .select('metric, value, unit, local_date, source')
+      .select('metric, value, unit, local_date, source, source_ref, measured_at, created_at')
       .eq('user_id', user.id).gte('local_date', from).lte('local_date', before)
       .limit(4000)
       .then(r => r.data || []),
@@ -457,7 +458,7 @@ export const handler = async (event) => {
     }
   }
 
-  for (const m of metrics) {
+  for (const m of reconcileHealthTotals(metrics)) {
     const day = dayOf(m.local_date);
     const k = m.metric;
     day.device[k] = (day.device[k] || 0) + num(m.value);
