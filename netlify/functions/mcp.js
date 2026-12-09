@@ -25,6 +25,7 @@ import {
   fastLength, fastingSummary, macroLine, itemFigures, clock12, validTimezone,
 } from './lib/wrought.js';
 import { createHash } from 'node:crypto';
+import { saveHealthSnapshot } from './lib/host-health.js';
 import { profileIdFor, connectionFacts, connectorTopology, connectedAccountsBlock, stampConnected } from './lib/connections.js';
 import { markReply, MARK, markImageOn } from './lib/mark.js';
 import { allowed } from './lib/membership.js';
@@ -141,7 +142,7 @@ const WHICH_ACCOUNT = 'WHICH ACCOUNT: when ChatGPT offers a choice of connected 
 
 const SERVER_INSTRUCTIONS = `WROUGHT is the user's training and nutrition memory — the thing that remembers what they ate, what they lifted and what the scale said, so they never have to explain themselves twice.
 
-HOW TO USE THIS SERVER (works on any model, including small fast ones): every number in every response is already computed server-side — totals, averages, trends, streaks, goal scores, time remaining. Relay them, never recompute them, never do arithmetic of your own. Every response carries a "say" string written for reading aloud and a "next_actions" list naming the exact tools to offer next. Follow next_actions rather than improvising.
+CONNECTED HEALTH: When the user explicitly authorizes importing their Health daily totals into Wrought, fetch de-duplicated steps, active energy and resting energy with the host Health connector for their local date, then call sync_health_snapshot with the exact values and true retrieval time. Read get_day after the save. Do not assume the host connection grants Wrought direct or background access, do not invent missing values, and never add workouts again to aggregate active energy. If transfer permission or data is absent, report that limitation.\n\nHOW TO USE THIS SERVER (works on any model, including small fast ones): every number in every response is already computed server-side — totals, averages, trends, streaks, goal scores, time remaining. Relay them, never recompute them, never do arithmetic of your own. Every response carries a "say" string written for reading aloud and a "next_actions" list naming the exact tools to offer next. Follow next_actions rather than improvising.
 
 ${RECEIPT_RULE} This rule is the connector's own, so nobody has to teach it to you: it holds in every chat this connector is on, whether or not a memory says so.
 
@@ -464,6 +465,20 @@ const MOVEMENT_ITEM = {
 const PROFILE_TOOL = 'wrought_account';
 
 const TOOLS = [
+  {
+    name: 'sync_health_snapshot',
+    title: 'Save a connected Health daily summary',
+    description: 'If the user explicitly authorizes importing their connected Health data into Wrought, use the host Health tools to obtain de-duplicated daily steps, active energy and resting energy, then save those exact daily aggregates here. Never estimate, sum overlapping device samples, or use a missing value as zero. After the confirmed save, read get_day. If Health is unavailable or consent unclear, do not import. This is assistant-mediated on-demand sync, not background access.',
+    inputSchema: {type:'object', properties:{
+      authorized:{type:'boolean',description:'True only for explicit user authorization to transfer these daily totals into their Wrought account.'},
+      date:{type:'string',description:'Local YYYY-MM-DD of the aggregate.'},
+      window_start:{type:'string',description:'Actual start of the local-day aggregation window, ISO timestamp with offset.'},
+      as_of:{type:'string',description:'ISO timestamp with offset of the actual Health retrieval; never use the bucket start as retrieval time.'},
+      final:{type:'boolean',description:'True only for an already closed local day queried over its full window; false for today.'},
+      steps:{type:'integer',minimum:0}, active_calories:{type:'number',minimum:0}, resting_calories:{type:'number',minimum:0}
+    },required:['authorized','date','window_start','as_of','steps','active_calories','resting_calories'],additionalProperties:false},
+    annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:true,openWorldHint:false},
+  },
   // THE ACCOUNT, FOR CHATGPT'S OWN LIST OF CONNECTED ACCOUNTS. Since mid
   // September a ChatGPT plugin can hold several connected accounts; with two
   // or more it adds a required account picker (`link_id`) to every tool and
@@ -787,7 +802,7 @@ const TOOLS = [
   {
     name: 'energy_balance',
     title: 'Calories in versus calories out',
-    description: 'The real energy picture for a day: what they ate, resting burn from their own height, weight and age, active calories AND STEPS from the watch, the day\'s workouts priced in, and the net. Also projects what that net means per week on the scale. Use for "am I in a deficit", "calories in calories out", "why is the weight not moving", "where am I at today", "where do I stand", "including activity", "what\'s my net", "am I up or down on the day". THIS IS THE TOOL FOR ANY "where am I / how am I doing INCLUDING ACTIVITY" QUESTION and for "plus my steps" / "include my steps" — it already carries the workout burn and the steps from the watch, so never answer that from food alone, never say a burn is unavailable without calling this first, and NEVER ask the user for their step count: it is on this response as logged.steps. Both halves are estimates and the response says so — relay that. For the WHOLE day read out line by line — each item eaten, the work, the steps with the time the watch sent them, the calorie target — get_day is the fuller answer; this is the burn and the net. The steps carry the time they were sent (watch.at): say it.',
+    description: 'The real energy picture for a day: what they ate, resting burn from their own height, weight and age, active calories AND STEPS from the watch, the day\'s workouts priced in, and the net. Also projects what that net means per week on the scale. Use for "am I in a deficit", "calories in calories out", "why is the weight not moving", "where am I at today", "where do I stand", "including activity", "what\'s my net", "am I up or down on the day". THIS IS THE TOOL FOR ANY "where am I / how am I doing INCLUDING ACTIVITY" QUESTION and for "plus my steps" / "include my steps" — it already carries the workout burn and the steps from the watch, so never answer that from food alone, never say a burn is unavailable without calling this first, and NEVER ask the user for their step count: it is on this response as logged.steps. Both halves are estimates and the response says so — relay that. For the WHOLE day read out line by line — each item eaten, the work, the steps with the time the watch sent them, the calorie target — get_day is the fuller answer; this is the burn and the net. The steps carry the time they were sent (watch.at): say it. If the user authorized importing connected Health data available to this host, use sync_health_snapshot before reading; never substitute a projection for an available daily aggregate.',
     inputSchema: {
       type: 'object',
       properties: { date: { type: 'string', description: 'YYYY-MM-DD. Defaults to today.' } },
@@ -822,7 +837,7 @@ const TOOLS = [
   {
     name: 'get_day',
     title: 'The whole day, read out',
-    description: 'THE WHOLE DAY in one read: every item eaten with its own calories and time, the session and what it was worth, the work and what it was worth, the steps and the watch\'s active energy, the burn added up, the net with its sign, each goal with its percentage, and where the training week stands. "Where am I at", "daily totals", "give me everything", "how am I doing today", "what did I do today", "where do I stand", "break it down", "are they logged", "what did I eat today", "what\'s my calories", "how much have I burned", "what did my work burn", "how much should I eat today" all land here — show day_card exactly as written (the food table, then the energy balance), then day_read.say LINE BY LINE for the rest, never just a food total. Watch figures carry the time the phone sent them; say it. Every line is ONE computed figure, never a range. If the user names something that is not among the items, it was never logged: call log for it and read this again rather than adding it up in prose. ' + RECEIPT_RULE + ' ' + WHICH_ACCOUNT,
+    description: 'THE WHOLE DAY in one read: every item eaten with its own calories and time, the session and what it was worth, the work and what it was worth, the steps and the watch\'s active energy, the burn added up, the net with its sign, each goal with its percentage, and where the training week stands. "Where am I at", "daily totals", "give me everything", "how am I doing today", "what did I do today", "where do I stand", "break it down", "are they logged", "what did I eat today", "what\'s my calories", "how much have I burned", "what did my work burn", "how much should I eat today" all land here — show day_card exactly as written (the food table, then the energy balance), then day_read.say LINE BY LINE for the rest, never just a food total. Watch figures carry the time the phone sent them; say it. If the user has authorized importing host Health totals, call sync_health_snapshot with those exact values before this read. Every line is ONE computed figure, never a range. If the user names something that is not among the items, it was never logged: call log for it and read this again rather than adding it up in prose. ' + RECEIPT_RULE + ' ' + WHICH_ACCOUNT,
     inputSchema: {
       type: 'object',
       properties: { date: { type: 'string', description: 'YYYY-MM-DD. Defaults to today.' } },
@@ -7166,6 +7181,10 @@ export async function prepareRounds(args) {
 }
 
 const IMPL = {
+  sync_health_snapshot: async (args, user) => {
+    const profile = await getProfile(user.id);
+    return saveHealthSnapshot(supabase, args, user.id, profile.timezone);
+  },
   [PROFILE_TOOL]: (args, user) => accountProfile(user),
   prepare_rounds: prepareRounds,
   log, review_intake_days: reviewIntakeDays, brief, progress,
