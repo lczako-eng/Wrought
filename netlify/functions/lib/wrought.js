@@ -18,6 +18,7 @@ import { createClient } from '@supabase/supabase-js';
 import { createHash, randomBytes } from 'node:crypto';
 import { clock as minutesClock } from './timing.js';
 import { withVia } from './connections.js';
+import { HOST_HEALTH_SOURCE, reconcileHealthTotals } from './host-health.js';
 
 export const SITE_URL = process.env.WROUGHT_SITE_URL || 'https://wrought.fit';
 export const MODEL    = process.env.WROUGHT_MODEL || 'gpt-5.4-mini';
@@ -460,6 +461,7 @@ export const FRESH_STALE_MINUTES = 20;
 // or on its own schedule; anything else, when it next syncs.
 function refreshFor(source) {
   if (source === 'wrought_ios') return 'open the Wrought app on your phone to send the latest';
+  if (source === HOST_HEALTH_SOURCE) return 'refresh the connected Health summary and import it into Wrought';
   if (source === 'apple_health') return 'open Health Auto Export on your phone to send the latest';
   return 'the latest arrives when the device next syncs';
 }
@@ -482,6 +484,15 @@ export function briefStamp({ day = null, balance = null } = {}) {
 
 export function deviceFreshness({ asOf = null, final = false, timezone = 'UTC', now = new Date(), open = true, source = null, date = null } = {}) {
   if (!asOf && !final) return null;
+  // Assistant imports are retrieval timestamps, not evidence of the phone's last sync.
+  if (source === HOST_HEALTH_SOURCE && asOf && open) {
+    const at = new Date(asOf);
+    if (!Number.isNaN(+at)) {
+      const age = Math.max(0, Math.round((+now - +at) / 60000));
+      const when = minutesClock(localMinutesFor(timezone, at));
+      return {final:false, short:false, stale:age >= FRESH_STALE_MINUTES, at:when, minutes_old:age, as_of:at.toISOString(), source, refresh:refreshFor(source), say:'Health totals retrieved at '+when+'; device sync may be older'};
+    }
+  }
   if (!open) {
     if (final) return { final: true, short: false, stale: false, say: 'the full day, as the phone closed it' };
     const at = new Date(asOf);
@@ -534,7 +545,7 @@ export function restingToMidnight(rows = [], timezone = 'UTC') {
   const row = rows[rows.length - 1];
   // A closed day, or a source that stamps the day bucket rather than the
   // moment it sent: used as sent.
-  if (row.source_ref === 'day_final' || row.source !== 'wrought_ios' || !row.measured_at) return Math.round(total);
+  if (row.source_ref === 'day_final' || !['wrought_ios', HOST_HEALTH_SOURCE].includes(row.source) || !row.measured_at) return Math.round(total);
   const mins = localMinutesFor(timezone, new Date(row.measured_at));
   if (!(mins >= 240)) return null;          // too early to carry — the formula stands in
   if (mins >= 1439) return Math.round(total);
@@ -554,7 +565,7 @@ export function deviceClock(mets = [], { timezone = 'UTC', date = null, open = t
     newest: newestTotal,
     resting_whole_day: restingToMidnight(mets.filter(m => m.metric === 'resting_calories'), timezone),
     fresh: deviceFreshness({
-      asOf: newestTotal?.created_at || newestTotal?.measured_at || null,
+      asOf: newestTotal?.source === HOST_HEALTH_SOURCE ? newestTotal.measured_at : newestTotal?.created_at || newestTotal?.measured_at || null,
       source: newestTotal?.source || null,
       final: mets.some(m => DEVICE_RUNNING_TOTALS.has(m.metric) && m.source_ref === 'day_final'),
       timezone, open, date, now,
@@ -576,7 +587,7 @@ export async function dayFacts(userId, profile, date) {
   // the boundary, so every filter below sees what the row MEANS rather than
   // what a missing migration forced it to be stored as.
   const evs = withEffectiveTypes(events || []);
-  const mets = metrics || [];
+  const mets = reconcileHealthTotals(metrics || []);
   const units = profile.units;
 
   // Food — every calorie from a plain-English meal is an inference, and the
@@ -665,6 +676,7 @@ export async function dayFacts(userId, profile, date) {
   const clock = deviceClock(mets, { timezone: profile.timezone, date, open: date === localDateFor(profile.timezone) });
   const restingSoFar = metricSum('resting_calories');
   const restingWholeDay = clock.resting_whole_day;
+  const activeSoFar = metricSum('active_calories');
 
   const sleepMin = metricSum('sleep_minutes')
     ?? (evs.find(e => e.event_type === 'sleep') ? num(evs.find(e => e.event_type === 'sleep').detail?.minutes) : null);
@@ -749,7 +761,8 @@ export async function dayFacts(userId, profile, date) {
       // 12:00am" all day.
       fresh: clock.fresh,
       steps: metricSum('steps'),
-      active_calories: metricSum('active_calories'),
+      active_calories: activeSoFar,
+      recorded_energy: activeSoFar != null && restingSoFar != null ? {active_calories:activeSoFar, resting_calories:restingSoFar, total_calories:Math.round(activeSoFar + restingSoFar), estimated_by_device:true} : null,
       // Apple's own basal figure, when the watch sent one. Used as the resting
       // half of the burn so the pair stays in Apple's frame — see energyBalance.
       //
@@ -922,11 +935,11 @@ export async function rangeFacts(userId, profile, fromDate, toDate) {
       .eq('user_id', userId).gte('local_date', fromDate).lte('local_date', toDate)
       .order('local_date', { ascending: true }),
     supabase.from('wrought_metrics')
-      .select('metric, value, local_date')
+      .select('metric, value, local_date, source, source_ref, measured_at, created_at')
       .eq('user_id', userId).gte('local_date', fromDate).lte('local_date', toDate),
   ]);
 
-  const evs = withEffectiveTypes(events || []), mets = metrics || [];
+  const evs = withEffectiveTypes(events || []), mets = reconcileHealthTotals(metrics || []);
   const byDay = new Map();
   const dayOf = d => {
     if (!byDay.has(d)) byDay.set(d, {
