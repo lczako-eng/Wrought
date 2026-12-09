@@ -110,6 +110,10 @@ scoped bearer key. Oura, Whoop, Fitbit, Garmin and Withings have real cloud APIs
 and **pull** over OAuth. Every "Apple Health integration" you have ever used is
 the push route underneath; most of them just do not say so.
 
+### Connected Health in an AI assistant (on-demand)
+
+When an assistant already has access to a user's connected Health data, the user can authorize syncing that day's activity totals directly into Wrought. The host queries its Health source for de-duplicated daily steps, active energy and resting energy in the user's local timezone, then calls `sync_health_snapshot` with the actual values, aggregation window start and retrieval timestamp. A successful receipt means those three metrics have been saved; `get_day` reads the reconciled record. No clinical records or raw health samples are transferred. Repeated snapshots and native phone uploads describe the same day and are not added together. Today's data is only through the available sync; historical days require a closed-day query. This is an on-demand bridge, not access to Apple's servers or automatic background syncing; the native app and phone-push routes remain available.
+
 ## Setup
 
 ```bash
