@@ -6061,6 +6061,7 @@ async function energyBalanceTool(args, user) {
     ...(cardRead?.flags?.length ? { care_flags: cardRead.flags, care_flag_note: 'A care flag stands: quote no figure of what is left to eat and coach nothing down. The day itself is factual record.' } : {}),
     ...(targets ? { no_target_set: targets } : {}),
     logged: { food: day.food.say, training: day.training.say, steps: day.device.steps },
+    recorded_energy: day.device.recorded_energy,
     // WHEN the watch's part was sent — "8,020 steps" at 7pm was a 6pm figure.
     ...(day.device.fresh ? { watch: day.device.fresh } : {}),
     // EVERY LINE WITH ITS OWN NUMBER, both sides, and the subtraction under
