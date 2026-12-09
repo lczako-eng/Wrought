@@ -599,6 +599,7 @@ export const handler = async (event) => {
   const userId  = key.user_id;
   const profile = await getProfile(userId);
   const source  = String(body.source || 'apple_health');
+  if (source === 'chatgpt_health') return { statusCode: 400, headers: CORS, body: JSON.stringify({ error: 'reserved_source' }) };
 
   const incoming = Array.isArray(body.metrics) && body.metrics.length
     ? body.metrics
@@ -687,7 +688,7 @@ export const handler = async (event) => {
     // today but not for yesterday must not wipe yesterday's row.
     const pending = dayReplacements(cumulative).map(([day, metrics]) =>
       supabase.from('wrought_metrics').delete()
-        .eq('user_id', userId).eq('local_date', day).in('metric', metrics));
+        .eq('user_id', userId).eq('local_date', day).neq('source', 'chatgpt_health').in('metric', metrics));
     const deletes = await Promise.all(pending);
     const failed = deletes.find(d => d?.error);
     if (failed) {
