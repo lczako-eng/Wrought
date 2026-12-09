@@ -494,6 +494,7 @@ export function deviceFreshness({ asOf = null, final = false, timezone = 'UTC', 
     }
   }
   if (!open) {
+    if (final && source === HOST_HEALTH_SOURCE) return {final:true, short:false, stale:false, source, say:'closed local-day query; device sync may be older than the retrieval'};
     if (final) return { final: true, short: false, stale: false, say: 'the full day, as the phone closed it' };
     const at = new Date(asOf);
     if (Number.isNaN(at.getTime())) return null;
@@ -559,8 +560,9 @@ export function restingToMidnight(rows = [], timezone = 'UTC') {
  * Apple's basal carried to midnight.
  */
 export function deviceClock(mets = [], { timezone = 'UTC', date = null, open = true, now = new Date() } = {}) {
-  const newestTotal = mets.filter(m => DEVICE_RUNNING_TOTALS.has(m.metric) && m.source_ref !== 'day_final')
-    .sort((a, b) => String(a.created_at || a.measured_at).localeCompare(String(b.created_at || b.measured_at))).slice(-1)[0] || null;
+  const captureStamp = m => m?.source === HOST_HEALTH_SOURCE ? m.measured_at : m?.created_at || m?.measured_at;
+  const newestTotal = mets.filter(m => DEVICE_RUNNING_TOTALS.has(m.metric) && (m.source_ref !== 'day_final' || m.source === HOST_HEALTH_SOURCE && !open))
+    .sort((a, b) => String(captureStamp(a)).localeCompare(String(captureStamp(b)))).slice(-1)[0] || null;
   return {
     newest: newestTotal,
     resting_whole_day: restingToMidnight(mets.filter(m => m.metric === 'resting_calories'), timezone),
