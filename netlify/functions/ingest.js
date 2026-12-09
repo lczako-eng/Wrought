@@ -688,7 +688,7 @@ export const handler = async (event) => {
     // today but not for yesterday must not wipe yesterday's row.
     const pending = dayReplacements(cumulative).map(([day, metrics]) =>
       supabase.from('wrought_metrics').delete()
-        .eq('user_id', userId).eq('local_date', day).neq('source', 'chatgpt_health').in('metric', metrics));
+        .eq('user_id', userId).eq('local_date', day).in('metric', metrics).neq('source', 'chatgpt_health'));
     const deletes = await Promise.all(pending);
     const failed = deletes.find(d => d?.error);
     if (failed) {
