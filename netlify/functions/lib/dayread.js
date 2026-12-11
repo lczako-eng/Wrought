@@ -66,7 +66,7 @@ export function dayReadout({ day = null, balance = null, receipt = null, scored 
   // with the receipt and the card, so the three never make different calls
   // about whether a net can be given.
   const span = burnSpan({ balance, day, partial });
-  const cav = netCaveat(span, { partial, training: n(balance?.training_burn) || 0 });
+  const cav = receipt?.professional_hold ? {show:false, why:receipt.professional_hold} : netCaveat(span, { partial, training: n(balance?.training_burn) || 0 });
 
   // ── IN ────────────────────────────────────────────────────────────────────
   const food = (day.log || []).filter(e => e.type === 'food' || e.type === 'drink');
@@ -165,7 +165,7 @@ export function dayReadout({ day = null, balance = null, receipt = null, scored 
   }
 
   // ── GOALS ─────────────────────────────────────────────────────────────────
-  const goals = roomless(scored, flags).filter(g => g.scored).map(g => ({
+  const goals = roomless(scored, flags).filter(g => g.scored && (!receipt?.professional_hold || !["calories","weight_kg"].includes(g.metric))).map(g => ({
     goal: g.goal, metric: g.metric, cadence: g.cadence, target: g.target, actual: g.actual, percent: g.percent, hit: g.hit, over: g.over, unit: g.unit,
     gap: g.gap ?? null, direction: g.direction ?? null,
   }));

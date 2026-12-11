@@ -61,6 +61,7 @@ import {
 import { PROGRAMMES, GOALS, MOVEMENTS, movementsFor, pickProgramme, buildProgramme, buildBlock, blockPosition, BLOCK_LENGTHS } from './lib/library.js';
 import { FOCUSES, FOCUS_NAMES, focusFrom, designSession, designQuestions, designNote, STYLES, styleFrom, stylesList, recommendStyles, creditedName, shelfSay } from './lib/design.js';
 import { styleRoutine, STYLE_ROUTINES } from './lib/style_routines.js';
+import { COACH_CONTRACT, professionalReport, exerciseWithMedia, methodFor } from './lib/professional-coach.js';
 import { pickDue } from './lib/morning.js';
 import { athleteRows, athleteRead, markerRead, TESTS, parseTestValue, ATHLETE_COMMITMENT } from './lib/athlete.js';
 import { ageFrom, sexKey, vo2FromWords, vo2Standing, hrZones, placeHeartRate, vo2Plan, fitnessCoachLine, restingLine, fitnessView, fitnessMarkdown, FITNESS_NOTE, FITNESS_CARD_SHOW, FITNESS_PICTURE_NOTE } from './lib/fitness.js';
@@ -145,6 +146,8 @@ const SERVER_INSTRUCTIONS = `WROUGHT is the user's training and nutrition memory
 CONNECTED HEALTH: When the user explicitly authorizes importing their Health daily totals into Wrought, fetch de-duplicated steps, active energy and resting energy with the host Health connector for their local date, then call sync_health_snapshot with the exact values and true retrieval time. Read get_day after the save. Do not assume the host connection grants Wrought direct or background access, do not invent missing values, and never add workouts again to aggregate active energy. If transfer permission or data is absent, report that limitation.\n\nHOW TO USE THIS SERVER (works on any model, including small fast ones): every number in every response is already computed server-side — totals, averages, trends, streaks, goal scores, time remaining. Relay them, never recompute them, never do arithmetic of your own. Every response carries a "say" string written for reading aloud and a "next_actions" list naming the exact tools to offer next. Follow next_actions rather than improvising.
 
 ${RECEIPT_RULE} This rule is the connector's own, so nobody has to teach it to you: it holds in every chat this connector is on, whether or not a memory says so.
+
+${COACH_CONTRACT}
 
 LOG FIRST, ANSWER SECOND — AND NEVER ASK. The moment a message mentions food, drink, a workout, a shift of work or a weight, the log call comes BEFORE the reply is written, in the same turn: never "want me to log that?", never "I'll add that", never a list of what they ate written back in prose with no call behind it. An unsure amount is logged with the number null — a vague entry on the record beats a precise one in the chat. If the tools were missing earlier in the conversation, everything said since is flushed in one call the moment they answer. This is the founder's instruction in as many words: "more aggressive as to log everything into Wrought."
 
@@ -597,8 +600,8 @@ const TOOLS = [
   },
   {
     name: 'brief',
-    title: 'The daily read — what happened and the honest verdict',
-    description: 'The product. Returns everything for a day already added up — calories and macros, sessions and volume, weight trend, sleep and steps from any connected device, goal scores, streak — plus a written verdict in the user\'s chosen bluntness, and coach_day: today in their standing coach\'s tradition. Call this for "how am I doing", "how was today", "what\'s the damage", "break it down", "today\'s total", "morning", or any progress question. Lead with it rather than asking what they want to see. The response carries `receipt` — the day itemised on BOTH sides, each food item with its own calories and the burn split into resting, training and work. Read it out line by line: one figure per line, never a range, never added up by you.',
+    title: 'The daily read — complete professional training and nutrition report',
+    description: 'The product. Complete daily coaching report: coach and confirmed objective, nutrition, exercise, recovery, real wearable data and goals. Render professional_report in order. Read authorized host Health; report missing data and freshness. Returns everything for a day already added up — calories and macros, sessions and volume, weight trend, sleep and steps from any connected device, goal scores, streak — plus a written verdict in the user\'s chosen bluntness, and coach_day: today in their standing coach\'s tradition. Call this for "how am I doing", "how was today", "what\'s the damage", "break it down", "today\'s total", "morning", or any progress question. Lead with it rather than asking what they want to see. The response carries `receipt` — the day itemised on BOTH sides, each food item with its own calories and the burn split into resting, training and work. Read it out line by line: one figure per line, never a range, never added up by you.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -644,6 +647,7 @@ const TOOLS = [
       type: 'object',
       properties: {
         minutes:   { type: 'integer', description: 'Time available. Defaults to their usual session length.' },
+        style:     { type: 'string', description: 'Explicit method from trainer_styles; otherwise use the standing method.' },
         focus:     { type: 'string',  description: 'Optional. If they asked for something specific — "legs", "upper", "conditioning", "something easy".' },
         equipment: { type: 'string',  description: 'Optional override — "hotel gym", "just dumbbells", "nothing, I\'m in a room".' },
         place:     { type: 'string',  description: 'WHERE they are, when they said — "at the home gym", "GoodLife", "the park". A place on file builds to its kit; a new gym is added and asked for its kit once; a park needs no kit. Pass the name they used.' },
@@ -796,7 +800,7 @@ const TOOLS = [
     name: 'list_routines',
     title: 'What sessions they have saved',
     description: 'Returns saved routines with how often each is used and when it was last run. Call this before building anything new — the answer to "what should I train" is usually a routine they already have and have not run in ten days.',
-    inputSchema: { type: 'object', properties: {} },
+    inputSchema: { type: 'object', properties: { routine: { type:'string', description:'Optional exact saved routine name; returns exercise technique videos and details for that routine.' } } },
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
   {
@@ -1963,6 +1967,7 @@ async function log(args, user) {
     // And when the sentence asked where the day stands, the WHOLE day — food,
     // training, work, steps, burn, net, goals, week — from lib/dayread.js.
     ...(fullRead ? { day_read: fullRead.read } : {}),
+    ...(fullRead ? { professional_report:fullRead.professional_report } : {}),
     // The card — the markdown table AND Wrought's own drawn card, off one
     // model — with the write itself on top of the day.
     ...(cardRead ? cardFields(cardRead.read, {
@@ -3784,8 +3789,9 @@ async function brief(args, user) {
   const stampNow = briefStamp({ day, balance });
   const scheduled = !!cached?.facts?.notification;
   const stillTrue = !scheduled && cached?.facts?._stamp === stampNow;
-  if (!args.refresh && stillTrue) verdict = cached?.verdict || null;
-  if (!verdict) {
+  const safeVerdict = date !== today && day.food?.log_complete === true && !flags.length;
+  if (safeVerdict && !args.refresh && stillTrue) verdict = cached?.verdict || null;
+  if (safeVerdict && !verdict) {
     verdict = await writeVerdict({ facts, profile, goals, memory, flags, kind });
     if (verdict) {
       // A correction-first evening tap asks for a refreshed receipt. Refreshing
@@ -3862,16 +3868,17 @@ async function brief(args, user) {
   // then resting, training and work each with their figure, the totals, the
   // net. This is what "broken down completely" means, and it is computed
   // here so the model relays lines instead of composing a paragraph.
-  const receipt = dayReceipt({ day, balance, date, today });
+  const receipt = dayReceipt({ day, balance, date, today, professional:true, flags });
   // With no written verdict (no key), the reply is THE WHOLE DAY — the same
   // read get_day gives — never "food · training". Every nickname lands here,
   // and "jim bro, what did I eat today" came back without the shift, the burn
   // or the steps.
-  const left = await leftFor(user.id, profile, date, { day, flags, burn: wholeDayBurn({ balance, day, partial: date === today }) }).catch(() => null);
-  const wholeDay = verdict ? null : dayReadout({ day, balance, receipt, scored, week: facts.training_week, date, today, flags, left });
+  const left = date === today || day.food?.log_complete !== true || flags.length ? null : await leftFor(user.id, profile, date, { day, flags, burn: wholeDayBurn({ balance, day, partial: date === today }) }).catch(() => null);
+  const wholeDay = dayReadout({ day, balance, receipt, scored, week: facts.training_week, date, today, flags, left });
 
   return {
     date, kind, facts, verdict,
+    professional_report: professionalReport({ profile, goals, day, scored, week:facts.training_week, flags, ready:facts.readiness, coach, today }),
     receipt,
     // With a written verdict the verdict is prose the model relays, so the
     // card is the stamp alone: BRIEF and the day it is about.
@@ -3963,15 +3970,16 @@ async function fullDayRead(userId, profile, date, { day: known = null } = {}) {
   const summary = summariseRange(range, profile);
   const scored = scoreGoals(goals, day, summary, profile);
   const week = weekSoFar(range.days, { today: date, ...weekTargets(profile) });
-  const receipt = dayReceipt({ day, balance, date, today });
   // The care flags, as they stand today: the whole-day read is where "how
   // much should I eat" gets answered, and under a flag no figure of what is
   // left is ever quoted.
   const flags = careFlags(careRange || range, profile, { openDate: today });
+  const receipt = dayReceipt({ day, balance, date, today, professional:true, flags });
   // The burn beside the target only when it is the whole day's — never a
   // resting half or a watch's so-far called "the whole day".
-  const left = await leftFor(userId, profile, date, { day, flags, facts, burn: wholeDayBurn({ balance, day, partial: date === today }) }).catch(() => null);
+  const left = date === today || day.food?.log_complete !== true || flags.length ? null : await leftFor(userId, profile, date, { day, flags, facts, burn: wholeDayBurn({ balance, day, partial: date === today }) }).catch(() => null);
   return { day, balance, receipt, scored, week, flags, left,
+           professional_report: professionalReport({ profile, goals, day, scored, week, flags, ready:readiness({days:range.days,today:date}), today }),
            read: dayReadout({ day, balance, receipt, scored, week, date, today, flags, left }) };
 }
 
@@ -3983,7 +3991,7 @@ async function getDay(args, user) {
   // "How many calories do I have today" lands here, and the follow-up is
   // always "how many am I allowed". Answering the second from nothing is how a
   // model ends up inventing a target.
-  const targets = await targetsFor(user.id, profile, day);
+  const targets = full.flags.length || date === localDateFor(profile.timezone) || day.food?.log_complete !== true ? null : await targetsFor(user.id, profile, day);
   // "Is this good food?" asked after the fact lands here: every food on the
   // day with its score, off the stored rows — none under a care flag.
   const scores = mealScores(day.log || [], { flags: full.flags });
@@ -4012,6 +4020,8 @@ async function getDay(args, user) {
     // with absolutely everything: exactly what I've eaten, my walk, my burn,
     // goals, and what I did." Every line here is another tool's own figure.
     day_read: full.read,
+    professional_report: full.professional_report,
+    coach_contract: COACH_CONTRACT,
     // The same day as the layout the founder asked to keep — the food table
     // and the energy balance, composed here so it cannot be dropped or re-typed.
     ...cardFields(full.read, { explicit: true }),
@@ -4429,26 +4439,14 @@ async function suggestWorkout(args, user) {
     requested_focus: args.focus || null,
   };
 
-  let session = null;
-  if (openai) {
-    try {
-      const res = await openai.chat.completions.create({
-        model: MODEL, temperature: 0.5, max_tokens: 700,
-        messages: [{ role: 'user', content:
-`You are WROUGHT, programming one training session. Everything below is computed from what this person has actually done — follow it rather than a textbook split.
-
-STATE:
-${JSON.stringify(state, null, 2)}
-
-${memory.length ? `HARD CONSTRAINTS — injuries and refusals. Honour every one, never work around them:\n${memory.map(m => `- ${m.fact}`).join('\n')}` : ''}
-
-Write the session: a one-line rationale tied to what is actually stale or overdue, then 4-6 exercises with sets and reps. Only prescribe loads if their recent history supports a number; otherwise give an RPE or a rep target. Respect the equipment listed and the time available. If they have trained hard with no rest for days, prescribe rest instead and say why — a rest day is a legitimate answer.
-
-No preamble, no disclaimers, no warm-up boilerplate unless it matters for a named injury.` }],
-      });
-      session = res.choices[0].message.content.trim();
-    } catch { /* state alone is still useful */ }
-  }
+  const flagsNow = careFlags(careRange, profile, { openDate: today });
+  const method = methodFor(profile, args.style || args.focus);
+  // Do not issue a harder workout into a recovery/care flag. Keep recording
+  // available, and let an athlete confirm readiness and their objective first.
+  const built = flagsNow.length ? null : await buildPlan(args, user, profile, memory, today);
+  const exerciseDetails = (built?.plan || []).map(exerciseWithMedia);
+  const session = flagsNow.length ? 'Training prescription paused pending recovery and nutrition review.'
+    : exerciseDetails.length ? `${built.name}: ${exerciseDetails.map(movementLine).join('; ')}.` : null;
 
   // THE TARGETS THAT MAKE A NOTIFICATION POSSIBLE, asked before the next
   // session rather than whenever somebody happens to wonder. A percentage is a
@@ -4466,7 +4464,6 @@ No preamble, no disclaimers, no warm-up boilerplate unless it matters for a name
   // a deficit target is coaching intake, and when a flag stands, coaching
   // stops — the alert kinds already obey this; the in-conversation ask obeys
   // it too.
-  const flagsNow = careFlags(careRange, profile, { openDate: today });
   const needGoals = flagsNow.length ? null : goalsToSet({
     goals,
     targets: await targetsFor(user.id, profile),
@@ -4522,6 +4519,10 @@ No preamble, no disclaimers, no warm-up boilerplate unless it matters for a name
   return {
     state,
     session,
+    method,
+    exercise_details: exerciseDetails,
+    coach_contract: COACH_CONTRACT,
+    ...(flagsNow.length ? {care_flags:flagsNow, training_paused:true} : {}),
     ...(at?.place ? { place: { name: at.place.name, kind: at.place.kind, created: at.created }, place_note: at.note } : {}),
     ...(at?.unavailable ? { place_not_stored: `"${at.name}" could not be stored — places need schema/024_wrought_places.sql run.` } : {}),
     ...(gymsOnFile.length && !args.equipment && !at ? {
@@ -4783,6 +4784,8 @@ async function startSession(args, user) {
     // list, which is the thing people already have on their phone.
     routine_notes: routine?.notes || null,
     exercises: plan.map(movementLine),
+    exercise_details: plan.map(exerciseWithMedia),
+    coach_contract: COACH_CONTRACT,
     checklist: planChecklist(plan, 0, 0),
     progress: sessionProgress(plan, []),
     total_exercises: plan.length,
@@ -4823,6 +4826,14 @@ async function buildPlan(args, user, profile, memory, today) {
   const summary = summariseRange(range, profile);
   const minutes = args.minutes || 45;
 
+  const method = methodFor(profile, args.style || args.focus);
+  if (method.key) {
+    const focus = focusFrom(args.focus) || method.focus || 'full body';
+    const equipment = args.equipment ? (Array.isArray(args.equipment) ? args.equipment : [args.equipment]) : profile.equipment;
+    const avoid = memory.filter(m => ['injury','health'].includes(m.category)).map(m => m.fact);
+    const exercises = designSession({focus, minutes, tier, equipment, avoid, style:method.key});
+    return {plan: orderPlan(planFromRoutine({exercises:exercises||[],tier})), name:method.label, tier};
+  }
   if (!openai) return { plan: [], name: 'Session', tier };
 
   try {
@@ -4874,6 +4885,10 @@ async function loadCallFor(userId, exercise, tier) {
 function planChecklist(plan, cursor, setsDoneHere = 0) {
   return plan.map((e, i) => ({
     exercise: e.name,
+    demonstration: exerciseWithMedia(e).demonstration,
+    cue: exerciseWithMedia(e).cue,
+    alternative: exerciseWithMedia(e).alternative,
+    rest_s: e.rest_s ?? null,
     // An open slot (a set logged with no plan) or a timed movement has no
     // sets×reps; printing them read "null×null" mid-workout.
     target: e.minutes != null && Number(e.minutes) > 0 ? `${e.minutes} min`
@@ -5964,12 +5979,13 @@ async function listRoutines(_args, user) {
     .eq('user_id', user.id).eq('active', true)
     .order('last_used_on', { ascending: false, nullsFirst: false });
 
-  const routines = (data || []).map(r => ({
+  const routines = (data || []).filter(r => !_args.routine || r.name.toLowerCase() === String(_args.routine).trim().toLowerCase()).map(r => ({
     name: r.name, kind: r.kind, tier: r.tier,
     exercises: (r.exercises || []).length,
     // The movements themselves, so "what's in my chest day" is answered from
     // this call rather than from whatever the model remembers of last week.
     movements: (r.exercises || []).map(movementLine),
+    ...(_args.routine ? {exercise_details:(r.exercises || []).map(exerciseWithMedia), coach_contract:COACH_CONTRACT} : {}),
     sets: (r.exercises || []).reduce((a, e) => a + (Number(e.sets) || 0), 0),
     notes: r.notes || null,
     minutes: r.est_minutes,
@@ -6053,13 +6069,17 @@ async function energyBalanceTool(args, user) {
   ]);
   const balance = cardRead?.balance || await balanceFor(user.id, profile, date, day);
 
+  const hold = !cardRead || date === localDateFor(profile.timezone) || day.food?.log_complete !== true || cardRead.flags.length > 0 || cardRead.receipt?.professional_hold;
+  const publicBalance = hold ? { ...balance, net:null, direction:null, projected_kg_per_week:null,
+      say:'Energy balance not shown: food diary or recovery review is incomplete. See actual recorded intake and activity separately.' } : balance;
   return {
-    date, ...balance,
+    date, ...publicBalance,
+    ...(cardRead ? {professional_report:cardRead.professional_report,coach_contract:COACH_CONTRACT} : {}),
     ...(cardRead ? cardFields(cardRead.read, { explicit: true }) : {}),
     // The card carries the day under the flags that stand today, so the
     // reply carries the flags and the rule for saying it.
     ...(cardRead?.flags?.length ? { care_flags: cardRead.flags, care_flag_note: 'A care flag stands: quote no figure of what is left to eat and coach nothing down. The day itself is factual record.' } : {}),
-    ...(targets ? { no_target_set: targets } : {}),
+    ...(!hold && targets ? { no_target_set: targets } : {}),
     logged: { food: day.food.say, training: day.training.say, steps: day.device.steps },
     recorded_energy: day.device.recorded_energy,
     // WHEN the watch's part was sent — "8,020 steps" at 7pm was a 6pm figure.
@@ -6067,9 +6087,9 @@ async function energyBalanceTool(args, user) {
     // EVERY LINE WITH ITS OWN NUMBER, both sides, and the subtraction under
     // them. A total with nothing beside it cannot be checked, and until now
     // only the eating half had ever been itemised.
-    receipt: dayReceipt({ day, balance, date, today: localDateFor(profile.timezone) }),
-    say: balance.say + (day.device.fresh?.stale ? ` Watch figures ${day.device.fresh.say}.` : ''),
-    note: (cardRead ? DAY_CARD_NOTE : '') + (day.device.fresh?.stale ? `Quote the watch figures WITH their time (${day.device.fresh.at}) — never as current. ` : '') + (targets
+    receipt: cardRead?.receipt || dayReceipt({ day, balance, date, today: localDateFor(profile.timezone), professional:true, flags: [{flag:"unknown"}] }),
+    say: publicBalance.say + (day.device.fresh?.stale ? ` Watch figures ${day.device.fresh.say}.` : ''),
+    note: (cardRead ? DAY_CARD_NOTE : '') + (day.device.fresh?.stale ? `Quote the watch figures WITH their time (${day.device.fresh.at}) — never as current. ` : '') + (hold ? COACH_CONTRACT : targets
       ? 'No daily calorie target is set. If they ask what they are allowed, quote no_target_set exactly and let them pick a pace — never invent a figure or a range. ' + (balance.known
         ? 'Say "roughly" and "about" for the burn; both halves are estimates.'
         : 'Ask once for whatever is missing and save it with set_profile.')
@@ -6905,7 +6925,8 @@ async function designWorkout(args, user) {
     } : {}),
     name, focus, minutes, tier,
     focus_say: FOCUSES[focus].say,
-    exercises,
+    exercises: exercises.map(exerciseWithMedia),
+    coach_contract: COACH_CONTRACT,
     // Stated so it cannot quietly become a thing the model fills in.
     loads: 'NONE, deliberately. Loads come from progressionCall against their own history when the session runs, or as an effort.',
     ...(dropped ? { worked_around: dropped,
@@ -7184,7 +7205,8 @@ export async function prepareRounds(args) {
 const IMPL = {
   sync_health_snapshot: async (args, user) => {
     const profile = await getProfile(user.id);
-    return saveHealthSnapshot(supabase, args, user.id, profile.timezone);
+    const result = await saveHealthSnapshot(supabase, args, user.id, profile.timezone);
+    return result.error ? {...result, say:"Health snapshot not saved: " + result.error + ". Check authorization, local date, retrieval window and all three actual aggregates before retrying."} : result;
   },
   [PROFILE_TOOL]: (args, user) => accountProfile(user),
   prepare_rounds: prepareRounds,

@@ -42,7 +42,7 @@ const money = v => n(v).toLocaleString();
  * @param balance  energyBalance() output, or null/unknown
  * @param date     the local date it covers
  */
-export function dayReceipt({ day = null, balance = null, date = null, today = null } = {}) {
+export function dayReceipt({ day = null, balance = null, date = null, today = null, professional = false, flags = [] } = {}) {
   if (!day) return null;
 
   // A DAY STILL RUNNING IS NOT A FINISHED SUBTRACTION.
@@ -196,7 +196,10 @@ export function dayReceipt({ day = null, balance = null, date = null, today = nu
   // in-versus-out; one reply must not say both.
   const counted = inLines.some(l => l.calories != null && l.calories !== '' && Number.isFinite(Number(l.calories)));
   const noIntake = !counted || !(inn.total > 0);
-  const netCav = noIntake
+  const hold = professional && (partial || day.food?.log_complete !== true || flags.length || !!balance.projected);
+  const netCav = hold && !noIntake
+    ? { show:false, why:'the day is open, the food record is unconfirmed, or nutrition/recovery needs review; do not calculate or display a deficit' }
+    : noIntake
     ? { show: false, why: `${inLines.length && !counted ? `nothing with a calorie figure ${partial ? 'is logged yet' : 'was logged this day'}`
       : inLines.length ? `nothing with calories in it ${partial ? 'is logged yet' : 'was logged this day'}`
       : partial ? 'nothing eaten is logged yet' : 'nothing eaten was logged this day'}, so there is no in-versus-out` }
@@ -223,8 +226,9 @@ export function dayReceipt({ day = null, balance = null, date = null, today = nu
     out,
     net,
     math,
-    direction: balance.direction,
-    projected_kg_per_week: balance.projected_kg_per_week,
+    direction: hold ? null : balance.direction,
+    projected_kg_per_week: hold ? null : balance.projected_kg_per_week,
+    ...(hold ? {professional_hold:netCav.why} : {}),
     partial,
     ...(partial ? { partial_note: !cav.show
       ? `Today is not over, and the burn is not whole yet: ${cav.why}. No net is given until it is — never work one out.`
