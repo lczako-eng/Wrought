@@ -4871,7 +4871,7 @@ await test('"where am I at" is the whole day — every item, the session, the wo
   const fr = mcp.slice(mcp.indexOf('async function fullDayRead('), mcp.indexOf('async function getDay('));
   assert.match(fr, /scoreGoals\(goals, day, summary, profile\)/);
   assert.match(fr, /weekSoFar\(range\.days/);
-  assert.match(fr, /dayReceipt\(\{ day, balance, date, today \}\)/);
+  assert.match(fr, /dayReceipt\(\{ day, balance, date, today, professional:true, flags \}\)/);
   const lg = mcp.slice(mcp.indexOf('async function log(args, user)'), mcp.indexOf('async function reviewIntakeDays('));
   assert.match(lg, /const askedForDay = \/where am i\|where do i stand\|totals\?\\b\|how many\|how much\|so far\|everything/);
   assert.match(lg, /\.\.\.\(fullRead \? \{ day_read: fullRead\.read \} : \{\}\)/);
@@ -15772,9 +15772,9 @@ await test('get_day, whats_next and brief answer the whole day, and a flag silen
   assert.notEqual(briefStamp({ day: { ...base, body: { weight_kg: 149 } }, balance: bal }), s0);
   assert.notEqual(briefStamp({ day: { ...base, device: { ...base.device, resting_calories: 2500 } }, balance: bal }), s0);
   assert.notEqual(briefStamp({ day: base, balance: { known: true, calories_out: 4038 } }), s0);
-  assert.match(br, /if \(!args\.refresh && stillTrue\) verdict = cached\?\.verdict \|\| null;/);
+  assert.match(br, /if \(safeVerdict && !args\.refresh && stillTrue\) verdict = cached\?\.verdict \|\| null;/);
   // With no written verdict the reply is the whole day, not "food · training".
-  assert.match(br, /const wholeDay = verdict \? null : dayReadout\(\{ day, balance, receipt, scored, week: facts\.training_week, date, today, flags(, left)? \}\);/);
+  assert.match(br, /const wholeDay = dayReadout\(\{ day, balance, receipt, scored, week: facts\.training_week, date, today, flags(, left)? \}\);/);
   assert.match(br, /say: verdict \|\| wholeDay\?\.say \|\|/);
   // log hands the whole day back when the same sentence asks about calories or burn.
   const lg = fnOf('log');
@@ -15862,12 +15862,12 @@ await test('what is left for today is the basal-priced target less what is eaten
   // held target line under a flag; only an explicit read says it.
   assert.match(fnOf('log'), /left\?\.short && !left\.withheld && !fullRead/);
   assert.match(fnOf('whatsNext'), /\(!left\?\.withheld && left\?\.short\) \|\|/);
-  assert.match(fnOf('fullDayRead'), /const left = await leftFor\(/);
+  assert.match(fnOf('fullDayRead'), /const left = date === today \|\| day\.food\?\.log_complete !== true \|\| flags\.length \? null : await leftFor\(/);
   assert.match(fnOf('getDay'), /left_today: full\.left/);
   // Under a flag an unprompted log carries not even the held target in its
   // structure; a log that asked for the day does.
   assert.match(fnOf('log'), /\.\.\.\(left && \(!left\.withheld \|\| fullRead\) \? \{ left_today: left \} : \{\}\)/);
-  assert.match(fnOf('brief'), /const left = await leftFor\(user\.id, profile, date, \{ day, flags,/);
+  assert.match(fnOf('brief'), /const left = date === today \|\| day\.food\?\.log_complete !== true \|\| flags\.length \? null : await leftFor\(user\.id, profile, date, \{ day, flags,/);
   assert.match(fnOf('myPlan'), /const left = leftToday\(\{ plan: p,/);
   const api = readFileSync(new URL('../netlify/functions/api-progress.js', import.meta.url), 'utf8');
   assert.match(api, /const leftRead = isToday \? leftToday\(\{/);
@@ -18439,7 +18439,7 @@ await test('every food confirmation carries its calories: the time first, the ga
   assert.equal(S.sausage.body.estimate_now, undefined);
   // What is left: said with everything counted, withheld while an item is not
   // — the figure would be too high by the item nobody has priced.
-  assert.match(S.left_shown.body.say, /About [\d,]+ left of today's 1,723 target/);
+  assert.ok(!/left of today/.test(S.left_shown.body.say), 'an open diary must not show a remaining calorie budget');
   assert.ok(!/left of today/.test(S.left_held.body.say), S.left_held.body.say);
   // Nothing to amend today: a first mention, and the reading travels with it.
   assert.match(S.amend_first.body.say, /^🟧 Logged in Wrought \(1 thing\): a bagel at [\d:]+[ap]m — 300 kcal · 11g protein · 58g carbs · 2g fat\./);
