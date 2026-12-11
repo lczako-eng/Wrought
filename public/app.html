@@ -3332,7 +3332,7 @@ function renderAccount(user, ids, factors, linkNote) {
   // the work, so "change it" means "open the conversation mid-ask".
   const co = lastPayload?.coach || {};
   const checkinsNow = [co.morning && `morning ${co.morning}`, co.midday && `midday ${co.midday}`,
-    `evening ${co.evening || '20:00'}`].filter(Boolean).join(' \u00b7 ');
+    `evening ${co.evening || '21:00'}`].filter(Boolean).join(' \u00b7 ');
 
   $('content').innerHTML = `
     <section class="panel">
@@ -3981,14 +3981,13 @@ async function loadPush() {
     <div class="planrows">
       <div class="planrow"><span class="lbl">Morning</span><select id="push-morning" class="hourpick">${checkinOptions(d.morning_hour == null ? null : `${String(d.morning_hour).padStart(2, '0')}:${String(d.morning_minute || 0).padStart(2, '0')}`)}</select></div>
       <div class="planrow"><span class="lbl">Midday</span><select id="push-midday" class="hourpick">${checkinOptions(d.midday_hour == null ? null : `${String(d.midday_hour).padStart(2, '0')}:${String(d.midday_minute || 0).padStart(2, '0')}`)}</select></div>
-      <div class="planrow"><span class="lbl">Evening</span><select id="push-evening" class="hourpick">${checkinOptions(`${String(d.brief_hour ?? 20).padStart(2, '0')}:${String(d.brief_minute || 0).padStart(2, '0')}`, false)}</select></div>
+      <div class="planrow"><span class="lbl">Evening</span><select id="push-evening" class="hourpick">${checkinOptions(`${String(d.brief_hour ?? 21).padStart(2, '0')}:${String(d.brief_minute || 0).padStart(2, '0')}`, false)}</select></div>
       <div class="planrow"><span class="lbl">A tap opens</span><select id="push-opens" class="hourpick">
         ${[['chatgpt','ChatGPT'],['claude','Claude'],['app','WROUGHT']].map(([v,l]) => `<option value="${v}"${d.morning_opens === v ? ' selected' : ''}>${l}</option>`).join('')}
       </select></div>
     </div>
     <div class="btnrow"><button class="ghost" id="push-schedule-save">Save schedule</button></div>
-    <p class="sub dim">Your time, wherever you are. A day with nothing logged gets nothing —
-    a nightly "you logged nothing" is how somebody mutes an app for good. “Accepted” proves the push service took it; only your phone can prove it displayed.</p>
+    <p class="sub dim">Your time, wherever you are. Your evening check-in reflects the record so far, even when data is missing. You can keep logging afterwards. “Accepted” proves the push service took it; only your phone can prove it displayed.</p>
     ${alertList(d.alerts || [])}`;
 
   $('push-on')?.addEventListener('click', () => subscribePush(d.vapid_public_key));
@@ -8668,11 +8667,11 @@ function dailyClosePanel(d) {
 
   return `<section class="panel nofold daily-close" id="daily-close">
     <div class="dc-head">
-      <span class="dc-kicker">WROUGHT / Day closed</span>
+      <span class="dc-kicker">WROUGHT / Daily check-in</span>
       <span class="dc-date">${esc(today.date || '')}</span>
     </div>
     <h1 class="dc-title">The day, against the deal.</h1>
-    <p class="dc-sub">What went on record, what you aimed at, and where it finished. No reinterpretation on the way to the screen.</p>
+    <p class="dc-sub">What went on record, what you aimed at, and where it stands so far. You can add more food or activity after the check-in.</p>
     ${chips.length ? `<div class="dc-record">${chips.map(([label, value]) => `<div class="dc-chip">
       <span class="dc-chip-label">${esc(label)}</span><strong class="dc-chip-value">${esc(value)}</strong>
     </div>`).join('')}</div>` : ''}

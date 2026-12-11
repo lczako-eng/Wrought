@@ -152,3 +152,20 @@ waiting to be asked; verified progress photos.
 
 © 2026 Laszlo Czako. WROUGHT is a training and nutrition journal, not a medical
 device, and not a substitute for a doctor or a dietitian.
+
+
+### Daily health check-in (9 p.m.)
+
+Wrought runs its evening check-in on the backend at the user's local evening
+time (21:00 by default; explicit existing preferences are preserved).
+Subscribe to notifications in Account on the installed Wrought web app.
+The scheduler sends the compact status directly to the phone with Web Push;
+ChatGPT, Claude, or another AI do not need to be running, and no model API key
+is necessary. The phone must grant notification permission.
+
+Any connected MCP assistant can call `set_profile` with `brief_hour: 21` and
+`brief_minute: 0` to set the same account preference. `get_profile` reports
+the saved time and whether a phone subscription exists. The full snapshot
+remains editable: late meals and wearable data are read from the current
+record, not frozen at the check-in time. Missing data is labeled; a low-intake
+record prompts review and adequate nutrition rather than restriction.

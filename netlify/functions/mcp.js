@@ -252,6 +252,7 @@ HOW PEOPLE ACTUALLY ASK. Nobody says "call the brief tool". They say one of a hu
   amend_last with time_hint — "that was an hour ago", "I ate that at noon", "actually that was this morning", "wrong time, it was about six". Every entry is filed under a clock and the when-you-eat chart is built on it; log reads the clock back as "at" so this correction can happen on the spot
   form_check — "am I getting faster", "was that my best run", "how's my running going", "is my pace improving", "where's my wall", "why am I stalling", "check my form", "why did that feel awful", "am I grinding", "my form went", "that was ugly", "I rushed it", "why can't I hit this any more", "this used to be easy"
   set_alert — "remind me to stop eating at nine", "tell me when I hit 80% of my calories", "nudge me if I have not trained", "let me know when my fast starts", "ping me to weigh in", "can you tell me at 6", "warn me when". ALWAYS a tool call. WROUGHT can never speak first inside a conversation, so the ONLY way to remind somebody of anything is to write a rule the hourly job sends — saying "I'll remind you" without calling set_alert is a promise nothing keeps.
+  DAILY HEALTH CHECK-IN — "send my daily brief at nine", "notify me at 9 every night", "daily health summary". Call set_profile with brief_hour:21 and brief_minute:0 (or the time the user actually chose). It schedules Wrought's own phone push; do not create a duplicate custom alert. Read get_profile for delivery readiness. If no phone subscription exists, explain the notification still needs permission at wrought.fit; never claim the AI host will send a push. Every connected MCP host uses the same stored schedule.
   my_alerts — "what reminders do I have", "what are you telling me about", "am I set up for notifications", "turn my notifications on"
   drop_alert — "stop telling me about my calories", "turn off the nine o'clock one", "no more training reminders", "stop notifying me"
   training_volume — "am I doing enough back", "how much volume am I doing", "how many sets a week", "am I under-training my arms", "is my chest getting enough work", "what am I neglecting", "how much is too much". Hard SETS per muscle per week, which is what a programme is actually built on — different from the focus on suggest_workout, which counts sessions and cannot tell two sets of flyes from twelve sets of pressing. A light week is answered with more sets or better frequency, NEVER with a heavier bar.
@@ -1125,7 +1126,7 @@ const TOOLS = [
         activity_level: { type: 'string', enum: ['sedentary', 'light', 'moderate', 'active', 'very_active'],
                           description: 'How much they move OUTSIDE deliberate training — the job and the day, not the gym. sedentary = desk, little walking. light = on their feet some of the day. moderate = moving most of it. active = on their feet all day. very_active = physical work. Without this and without a watch, calories out is the resting figure alone, which counts a working day as nothing and overstates every deficit.' },
         bluntness:    { type: 'string',  enum: ['gentle', 'honest', 'brutal'], description: 'How hard the verdict hits. Their choice, honoured exactly.' },
-        brief_hour:   { type: 'integer', description: 'The hour, 0-23 in THEIR timezone, when the nightly read lands as a notification and an email. Defaults to 20 (8pm). "Send it at nine" is 21. A notification at the wrong hour is how somebody mutes an app for good, so change it the moment they mention a time.' },
+        brief_hour:   { type: 'integer', description: 'The hour, 0-23 in THEIR timezone, when the nightly read lands as a notification and an email. Defaults to 21 (9pm). "Send it at nine" is 21. A notification at the wrong hour is how somebody mutes an app for good, so change it the moment they mention a time.' },
         morning_hour: { type: 'integer', description: 'The hour, 0-23 in THEIR timezone, for the MORNING briefing — a different message from the nightly read, not the same one moved. The evening one is a verdict on a finished day; this one is where they stand now, what the week still needs, and what has no target yet, so every line is something the day can still change. Off by default; pass null to switch it off. "Morning brief at half seven" is morning_hour 7 with morning_minute 30.' },
         morning_minute: { type: 'integer', description: 'Minute for the morning brief: 0 or 30 only, because the job runs on the hour and the half hour. Anything else is refused rather than silently rounded.' },
         midday_hour: { type: 'integer', description: 'The hour, 0-23 in THEIR timezone, for the MIDDAY check-in — where the day stands while an afternoon can still act on it, and the prompt to log the half-day. Off by default; null switches it off.' },
@@ -6219,6 +6220,16 @@ async function getProfileTool(_args, user) {
       train_days: profile.train_days, dietary: profile.dietary,
       bluntness: profile.bluntness, notes: profile.notes,
       configured: profile._exists,
+    },
+    daily_checkin: {
+      hour: profile.brief_hour ?? 21,
+      minute: profile.brief_minute ?? 0,
+      timezone: profile.timezone,
+      enabled: profile.push_enabled !== false,
+      phone_registered: await pushReady(user.id),
+      destination: profile.morning_opens || 'app',
+      settings_url: 'https://wrought.fit/app.html#account',
+      note: 'Wrought sends the push, not the AI host. The phone must grant notification permission; the day remains editable after the check-in.',
     },
     goals: goals.map(g => ({ goal: g.goal, metric: g.metric, target: g.target_value, unit: g.target_unit, direction: g.direction, cadence: g.cadence, target_date: g.target_date })),
     eating_window: windowStatus(win, profile.timezone),

@@ -10008,7 +10008,7 @@ await test('the nightly read fires without an OpenAI key', () => {
   assert.equal(plainBrief({ facts: {} }), null);
 
   const src = readFileSync(new URL('../netlify/functions/brief-nightly.js', import.meta.url), 'utf8');
-  assert.match(src, /plainBrief/);
+  assert.match(src, /dailyHealthCheckin/);
 });
 
 await test('the lock screen is a complete computed scoreboard, not a clipped paragraph', () => {
@@ -10043,13 +10043,13 @@ await test('the lock screen is a complete computed scoreboard, not a clipped par
   assert.match(partial, /FUEL ~1,600\+\/2,200 kcal/);
 
   const nightly = readFileSync(new URL('../netlify/functions/brief-nightly.js', import.meta.url), 'utf8');
-  assert.match(nightly, /WROUGHT · DAY CLOSED/);
+  assert.match(nightly, /WROUGHT · DAILY CHECK-IN/);
   assert.match(nightly, /out\.facts\?\.notification_body/);
   assert.match(nightly, /morningLink\(opens, 'evening'\)/,
     'the daily close cannot open the selected assistant');
   assert.doesNotMatch(nightly, /care \? notice\.body|careNotification\(flag\)/,
     'a care warning can still replace the ordinary scorecard');
-  assert.match(nightly, /care \? 'WROUGHT · DAY CLOSED · REVIEW'/,
+  assert.match(nightly, /care \? 'WROUGHT · DAILY CHECK-IN · REVIEW'/,
     'the care review is not kept as a secondary title annotation');
 });
 
@@ -10077,17 +10077,17 @@ await test('the nightly hour is theirs to move', () => {
   const fn = src.slice(src.indexOf('async function setProfile('), src.indexOf('async function setGoal('));
   assert.match(fn, /'brief_hour'/);
 
-  // Eight is the product's default close; an explicit personal hour still
+  // Nine is the product's default check-in; an explicit personal hour still
   // wins. Keep every fallback surface aligned or the settings screen and the
   // sender tell two different stories.
   const nightly = readFileSync(new URL('../netlify/functions/brief-nightly.js', import.meta.url), 'utf8');
   const pushApi = readFileSync(new URL('../netlify/functions/api-push.js', import.meta.url), 'utf8');
   const progressApi = readFileSync(new URL('../netlify/functions/api-progress.js', import.meta.url), 'utf8');
   const app = page('app.html');
-  assert.match(nightly, /const SEND_HOUR = 20/);
-  assert.match(pushApi, /brief_hour: prof\?\.brief_hour \?\? 20/);
-  assert.match(progressApi, /brief_hour \?\? 20/);
-  assert.ok((app.match(/brief_hour \?\? 20/g) || []).length >= 1,
+  assert.match(nightly, /const SEND_HOUR = 21/);
+  assert.match(pushApi, /brief_hour: prof\?\.brief_hour \?\? 21/);
+  assert.match(progressApi, /brief_hour \?\? 21/);
+  assert.ok((app.match(/brief_hour \?\? 21/g) || []).length >= 1,
     'the notification picker still defaults to a different hour');
   assert.match(fn, /h < 0 \|\| h > 23/);
 });
@@ -11844,7 +11844,7 @@ await test('the public site sells the whole daily loop, not a different product'
   assert.match(home, /width:min\(1180px,100%\)/,
     'the desktop website is still a phone-width column');
   assert.match(home, /id="daily-loop"/);
-  for (const appointment of ['MORNING BRIEF', 'MIDDAY', 'DAY CLOSED']) {
+  for (const appointment of ['MORNING BRIEF', 'MIDDAY', 'DAILY CHECK-IN']) {
     assert.match(home, new RegExp(appointment), `${appointment} is absent from the public story`);
   }
   assert.match(home, /id="app"/);
@@ -13778,7 +13778,7 @@ await test('morning, midday and evening remain three different scheduled briefs 
   const cron = readFileSync(new URL('../netlify/functions/brief-nightly.js', import.meta.url), 'utf8');
   assert.doesNotMatch(cron, /flagAlreadyToday|flagOnly|careNotification\(/,
     'a scheduled briefing can still collapse into the same care-only message');
-  for (const title of ['MORNING BRIEF', 'MIDDAY BRIEF', 'DAY CLOSED']) {
+  for (const title of ['MORNING BRIEF', 'MIDDAY BRIEF', 'DAILY CHECK-IN']) {
     assert.ok(cron.includes(title), `${title} has no distinct scheduled push`);
   }
   assert.match(cron, /body: out\.facts\?\.notification_body/,
@@ -20554,6 +20554,36 @@ await test('one session closed from two places at once files one workout', () =>
   assert.match(src, /return \{ closed: false, already: true/);
   // A workout that did not land hands the session back.
   assert.match(src, /update\(\{ status: 'active' \}\)\.eq\('id', session\.id\)/);
+});
+
+
+await test('9pm check-in is a safe, editable snapshot even without a model', async () => {
+  const { dailyHealthCheckin } = await import('../netlify/functions/lib/daily-checkin.js');
+  const empty = dailyHealthCheckin();
+  assert.match(empty.notification, /FOOD LOG INCOMPLETE/);
+  assert.match(empty.text, /still open/);
+  assert.doesNotMatch(empty.text, /0 kcal|deficit/);
+  const facts = {
+    food: { meals: 3, calories: 1900, protein_g: 100, carbs_g: 200, fat_g: 72, estimated: true },
+    device: { steps: 9000, fresh: { at: '8:50pm', stale: true }, distance_km: 5, recorded_energy: { total_calories: 2600 } },
+    training: { sessions: 1, minutes: 44 }, training_week: { done: 1, target: 3 },
+    goals: [{ metric: 'steps', target: 11000, scored: true }, { metric: 'calories', target: 900, scored: true }],
+  };
+  const snapshot = dailyHealthCheckin({ facts, profile: { sex: 'male' } });
+  assert.match(snapshot.notification, /9,000\/11,000 \(partial\)/);
+  assert.match(snapshot.text, /estimated 1,900 kcal/);
+  assert.match(snapshot.text, /Protein 100 g, Carbs 200 g, Fat 72 g/);
+  assert.match(snapshot.text, /last sync/);
+  assert.ok(snapshot.notification.length <= 160);
+  const low = dailyHealthCheckin({ facts: { ...facts, food: { meals: 2, calories: 850 } }, profile: { sex: 'male' } });
+  assert.match(low.notification, /FOOD REVIEW/);
+  assert.doesNotMatch(low.text, /850|2,600|deficit|900 kcal/);
+  const flagged = dailyHealthCheckin({ facts, flags: [{ flag: 'very_low_intake' }] });
+  assert.equal(flagged.review, true);
+  assert.doesNotMatch(flagged.text, /1,900|2,600/);
+  const later = dailyHealthCheckin({ facts: { ...facts, food: { ...facts.food, calories: 2150 } } });
+  assert.match(later.text, /2,150 kcal/);
+  assert.doesNotMatch(later.text, /1,900/);
 });
 
 // ── Report ──────────────────────────────────────────────────────────────────
