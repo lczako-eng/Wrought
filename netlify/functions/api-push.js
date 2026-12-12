@@ -57,7 +57,7 @@ export const handler = async (event) => {
         id: s.id, label: s.label, added: s.created_at, last_sent: s.last_sent_at,
         failures: s.failures || 0,
       })),
-      brief_hour: prof?.brief_hour ?? 20,
+      brief_hour: prof?.brief_hour ?? 21,
       brief_minute: prof?.brief_minute ?? 0,
       morning_hour: prof?.morning_hour ?? null,
       morning_minute: prof?.morning_minute ?? 0,
@@ -222,7 +222,7 @@ function checkinStatus(profile, rows) {
   return [
     build('morning', profile?.morning_hour, profile?.morning_minute, profile?.morning_sent_on),
     build('midday', profile?.midday_hour, profile?.midday_minute, profile?.midday_sent_on),
-    build('evening', profile?.brief_hour ?? 20, profile?.brief_minute),
+    build('evening', profile?.brief_hour ?? 21, profile?.brief_minute),
   ];
 }
 

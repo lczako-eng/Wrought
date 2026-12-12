@@ -8,7 +8,7 @@
 // Runs HOURLY, not nightly, which looks wrong until you remember that an
 // evening hour is a different instant for every user. The function wakes up every hour and
 // serves only the people for whom it is currently their chosen hour where they
-// stand (20:00 by default) — the
+// stand (21:00 by default) — the
 // same reason local_date is stored rather than derived.
 //
 // Delivery is deliberately plural. MCP cannot push: the protocol is strictly
@@ -23,19 +23,19 @@
 //   3. Web push to an installed PWA — the proper answer, and the next build.
 
 import {
-  supabase, openai, localDateFor, localMinutesFor, addDays,
-  getProfile, getGoals, getMemory, humanDuration,
-  dayFacts, rangeFacts, summariseRange, scoreGoals, careFlags, writeVerdict, briefStamp, retryOnce,
+  supabase, localDateFor, localMinutesFor, addDays,
+  getProfile, getGoals, humanDuration,
+  dayFacts, rangeFacts, summariseRange, scoreGoals, careFlags, briefStamp, retryOnce,
 } from './lib/wrought.js';
 import { sendPush, vapidConfigured } from './lib/push.js';
-import { eveningNotification, eveningReceipt, plainBrief } from './lib/voice.js';
+import { dailyHealthCheckin } from './lib/daily-checkin.js';
 import { energyBalance, weekSoFar, weekTargets, goalsToSet, readiness } from './lib/training.js';
 import { coachDay } from './lib/plan.js';
 import { dueAlerts } from './lib/alerts.js';
 import { morningBrief, morningNotification, middayBrief, morningDue, morningLink, pickDue, closeQuote, lastCloseFor, morningCorrection } from './lib/morning.js';
 import { athleteRows, athleteRead } from './lib/athlete.js';
 
-const SEND_HOUR = 20;
+const SEND_HOUR = 21;
 
 // Everyone with recent activity OR a phone that explicitly asked us to speak.
 // The old events-only scan silently cancelled every configured check-in after
@@ -102,8 +102,8 @@ export async function buildBriefFor(userId, now = new Date()) {
   const profile = await getProfile(userId);
   const date = localDateFor(profile.timezone, now);
 
-  const [goals, memory, day, range] = await Promise.all([
-    getGoals(userId), getMemory(userId),
+  const [goals, day, range] = await Promise.all([
+    getGoals(userId),
     dayFacts(userId, profile, date),
     rangeFacts(userId, profile, addDays(date, -29), date),
   ]);
@@ -166,35 +166,13 @@ export async function buildBriefFor(userId, now = new Date()) {
     ...(balance.active_source === 'awaiting_device'
       ? { note: 'resting only — the watch has not sent today, so this is not the day\'s burn and the net is not a deficit' } : {}),
   } : { known: false, missing: balance.missing || [] };
-  facts.goal_receipt = eveningReceipt({ facts, balance });
-  facts.notification_body = eveningNotification({ facts, balance });
+  // The evening snapshot is deterministic and host-neutral. It is a check-in,
+  // not an instruction to restrict food or a final accounting at 9pm.
+  const checkin = dailyHealthCheckin({ facts, flags, profile });
+  facts.goal_receipt = checkin.text;
+  facts.notification_body = checkin.notification;
+  const verdict = checkin.text;
 
-  const writtenVerdict = flags.length
-    ? null
-    : await writeVerdict({ facts, profile, goals, memory, flags, kind: 'evening' });
-  let verdict;
-
-  if (flags.length) {
-    // A care flag is still the whole message. The goal receipt does not become
-    // a cheerful preamble to the one sentence that must stop coaching.
-    verdict = plainBrief({ facts, flags, balance });
-  } else if (facts.goal_receipt && writtenVerdict) {
-    verdict = `${facts.goal_receipt} ${writtenVerdict}`;
-  }
-
-  // WITHOUT A KEY THIS CHANNEL WAS SIMPLY DEAD. writeVerdict returns null with
-  // no OPENAI_API_KEY, the send loop skipped on a null verdict, and so the one
-  // surface that can genuinely speak first never spoke — silently, and for
-  // exactly the reason the founder did not want to pay for a key in the first
-  // place. The computed version is not as good as the written one. It is
-  // enormously better than nothing, and it is facts rather than opinion.
-  if (!verdict) verdict = plainBrief({ facts, flags, balance });
-
-  // The computed no-key read is still the real receipt. Previously only the
-  // optional model-written version was stored, contradicting the contract
-  // above and leaving the scheduled close with no durable evidence at all.
-  // Stamped as the brief stamps, so the conversation reuses this close only
-  // while what it was written from still stands.
   if (verdict) await storeBrief({ userId, date, kind: 'evening', facts: { ...facts, _stamp: briefStamp({ day, balance }) }, verdict });
 
   return { date, facts, verdict, flags, profile, logged: day.logged };
@@ -227,9 +205,9 @@ async function email(to, subject, text) {
 // that phrased things its own way could disagree with the brief it came from.
 export function eveningMessage(out, opens = 'app') {
   const flag = out.flags?.[0] || null;
-  const care = !!flag;
+  const care = !!flag || out.facts?.notification_body?.startsWith("FOOD REVIEW");
   return {
-    title: care ? 'WROUGHT · DAY CLOSED · REVIEW' : 'WROUGHT · DAY CLOSED',
+    title: care ? 'WROUGHT · DAILY CHECK-IN · REVIEW' : 'WROUGHT · DAILY CHECK-IN',
     // The scheduled close is the receipt somebody asked for. A care flag may
     // annotate its title, but it can never replace the scorecard again.
     body: out.facts?.notification_body || firstSentence(out.facts?.goal_receipt || out.verdict),
@@ -641,9 +619,8 @@ export const handler = async () => {
       if (!out.verdict) { skipped++; continue; }
       built++;
 
-      // A day with nothing in it gets no email. "You logged nothing today" is
-      // a nag, and a nightly nag is how a product gets muted forever.
-      if (!out.logged) continue;
+      // A subscribed phone gets its scheduled check-in even on a quiet day.
+      // Do not send unsolicited email for a day without a record.
 
       // The watch figure this close quotes, kept on the delivery receipt so
       // tomorrow's morning can say what the close had once the rest arrives.
@@ -651,7 +628,7 @@ export const handler = async () => {
       // is the flag alone and quotes nothing; the push is always the scorecard.
       const quoted = closeQuote(out.facts?.device);
 
-      if (delivered.email?.sent_on !== date) {
+      if (out.logged && delivered.email?.sent_on !== date) {
         const { data: auth } = await supabase.auth.admin.getUserById(userId);
         const mailedThis = await email(auth?.user?.email, `Wrought — ${out.date}`, out.verdict);
         if (mailedThis) {

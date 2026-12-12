@@ -585,7 +585,7 @@ export const handler = async (event) => {
     supabase.from('wrought_push_subs').select('id', { count: 'exact', head: true })
       .eq('user_id', user.id).then(r => r.count || 0, () => 0),
     supabase.from('wrought_profile')
-      .select('morning_hour, morning_minute, midday_hour, midday_minute, brief_hour')
+      .select('morning_hour, morning_minute, midday_hour, midday_minute, brief_hour, brief_minute')
       .eq('user_id', user.id).maybeSingle()
       .then(r => (r.error ? null : r.data), () => null),
   ]);
@@ -905,7 +905,7 @@ export const handler = async (event) => {
         push_devices: pushSubs,
         morning: checkins?.morning_hour != null ? `${checkins.morning_hour}:${String(checkins.morning_minute || 0).padStart(2, '0')}` : null,
         midday:  checkins?.midday_hour != null ? `${checkins.midday_hour}:${String(checkins.midday_minute || 0).padStart(2, '0')}` : null,
-        evening: `${checkins?.brief_hour ?? 20}:00`,
+        evening: `${checkins?.brief_hour ?? 21}:${String(checkins?.brief_minute || 0).padStart(2, '0')}`,
       },
       profile_known: {
         height_cm: profile.height_cm ?? null,

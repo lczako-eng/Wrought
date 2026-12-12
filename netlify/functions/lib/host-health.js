@@ -10,7 +10,11 @@ const localDate = (at, zone) => new Intl.DateTimeFormat('en-CA', {
 }).format(at);
 
 export function healthSnapshotRows(args, userId, zone, now = new Date()) {
-  const fail = error => ({error});
+  const fail = error => ({error, say:
+    error === 'explicit_import_authorization_required'
+      ? 'No Health data was saved. Explicit permission to import this snapshot is required.'
+      : 'No Health data was saved. The snapshot has missing or invalid dates, times or readings (' + error + '). Check the source and retry.'
+  });
   if (!userId || args?.authorized !== true) return fail('explicit_import_authorization_required');
   const date = args.date;
   if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return fail('invalid_date');
@@ -75,7 +79,7 @@ export async function saveHealthSnapshot(db, args, userId, zone, now = new Date(
   const {error} = await db.from('wrought_metrics').upsert(rows,{
     onConflict:'user_id,source,metric,measured_at',ignoreDuplicates:true
   });
-  if (error) return {error:'health_snapshot_write_failed'};
+  if (error) return {error:'health_snapshot_write_failed', say:'The Health snapshot could not be saved. Retry before reporting it as recorded.'};
   return {saved:true, date:args.date, source:HOST_HEALTH_SOURCE, as_of:rows[0].measured_at,
     final:args.final===true, metrics:['steps','active_calories','resting_calories'],
     say:'Health summary saved to Wrought. Read the day again for the reconciled record.'};

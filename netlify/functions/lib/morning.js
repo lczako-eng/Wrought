@@ -489,10 +489,11 @@ const OPENERS = {
   // is only trustworthy if the person can correct a missing meal, workout or
   // shift in the same place it is read. Tomorrow stays tomorrow's conversation.
   evening:
-    'Gym bro — close my day. Using the Wrought connector, give me today\'s exact receipt: what I ate, ' +
-    'trained and did for physical work, my steps and computed burn, and how those facts landed against ' +
-    'the goals we set. Ask whether anything is missing or wrong; if I correct something, log or amend it ' +
-    'before reading the updated receipt back. Do not plan tomorrow — the morning brief owns that.',
+    'Wrought — review my daily health check-in. Call get_day and read the exact receipt of the current record: food, estimated nutrition, ' +
+    'walking, health and workouts, plus progress on my existing goals. Label missing data and estimates, and ' +
+    'treat the day as still open. Ask whether anything is missing or wrong; log or amend corrections before reading the updated record. ' +
+    'Support adequate food and recovery. Do not prescribe calorie restriction, reward a deficit or excessive activity, ' +
+    'or recommend losing more than one kilogram per week. Respect care flags and do not change goals unless I ask. Do not plan tomorrow.',
 };
 
 function careOpener(flag = {}) {
