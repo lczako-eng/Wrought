@@ -24,11 +24,12 @@
 
 import {
   supabase, localDateFor, localMinutesFor, addDays,
-  getProfile, getGoals, humanDuration,
+  getProfile, getGoals, getMemory, reportMarkers, humanDuration,
   dayFacts, rangeFacts, summariseRange, scoreGoals, careFlags, briefStamp, retryOnce,
 } from './lib/wrought.js';
 import { sendPush, vapidConfigured } from './lib/push.js';
 import { dailyHealthCheckin } from './lib/daily-checkin.js';
+import { professionalReport } from './lib/professional-coach.js';
 import { energyBalance, weekSoFar, weekTargets, goalsToSet, readiness } from './lib/training.js';
 import { coachDay } from './lib/plan.js';
 import { dueAlerts } from './lib/alerts.js';
@@ -102,10 +103,11 @@ export async function buildBriefFor(userId, now = new Date()) {
   const profile = await getProfile(userId);
   const date = localDateFor(profile.timezone, now);
 
-  const [goals, day, range] = await Promise.all([
+  const [goals, day, range, markers, memory] = await Promise.all([
     getGoals(userId),
     dayFacts(userId, profile, date),
     rangeFacts(userId, profile, addDays(date, -29), date),
+    reportMarkers(userId, date), getMemory(userId),
   ]);
 
   const summary = summariseRange(range, profile);
@@ -113,6 +115,7 @@ export async function buildBriefFor(userId, now = new Date()) {
 
   const facts = {
     date, kind: 'evening', units: profile.units,
+    retrieved_at: now.toISOString(),
     food: day.food, training: day.training, activity: day.activity,
     body: day.body, device: day.device,
     thirty_days: {
@@ -155,17 +158,18 @@ export async function buildBriefFor(userId, now = new Date()) {
     deviceExpected: Date.now() - lastPush < 3 * 86400000,
   });
   facts.logged = day.logged;
-  facts.balance = balance.known ? {
-    calories_in: balance.calories_in,
-    calories_out: balance.calories_out,
-    net: balance.net,
-    direction: balance.direction,
-    // A watch that has not sent today leaves the resting half only; a written
-    // verdict must not read that as the day's burn and a net off it.
+  // The appointment never closes the diary or publishes a calorie balance.
+  // Keep the internal balance solely for the cache stamp, not in the report.
+  facts.balance = { known: false, status: 'day_open',
     active_source: balance.active_source || null,
     ...(balance.active_source === 'awaiting_device'
-      ? { note: 'resting only — the watch has not sent today, so this is not the day\'s burn and the net is not a deficit' } : {}),
-  } : { known: false, missing: balance.missing || [] };
+      ? { note: 'resting only — the watch has not sent today; no complete energy total' } : {}),
+  };
+  facts.professional_report = professionalReport({
+    profile, goals, day, scored:facts.goals, week:facts.training_week, flags, today:date,
+    markerRows:markers.data, markerStatus:markers.status, memory,
+    retrievedAt:now.toISOString()
+  });
   // The evening snapshot is deterministic and host-neutral. It is a check-in,
   // not an instruction to restrict food or a final accounting at 9pm.
   const checkin = dailyHealthCheckin({ facts, flags, profile });

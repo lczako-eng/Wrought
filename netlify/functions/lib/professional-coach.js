@@ -2,6 +2,9 @@
 // surface, not a free-form calorie receipt. All values come from stored facts.
 import { STYLES, creditedName, styleFrom } from './design.js';
 
+const nutrients = ['calories','protein_g','carbs_g','fat_g','sugar_g','fibre_g','sat_fat_g'];
+const markerNames = ['vo2max','resting_hr','hrv','hr_recovery','walking_hr','six_min_walk'];
+
 export const COACH_CONTRACT = 'PROFESSIONAL COACH v1: For a complete day read, use get_profile, recall, and get_day/brief; read professional_report in section order: confirmed objective and method, nutrition and completeness, recorded activity and every workout, recovery/health, goal progress, and data quality. Ask for missing objectives or method instead of silently selecting them. If authorized, fetch current host Health aggregates and use sync_health_snapshot before reading the day; if unavailable, show host data separately with source/time, not as saved. For every prescribed exercise show its exact demonstration link or explicitly “verified video unavailable”, technique cue, sets/reps or time, rest, and a suitable alternative when available. Never present a search link as an actual video. Use a saved method/routine only as confirmed; do not invent weights or sessions. Never display a deficit, calorie budget or weight-loss projection for an open/incomplete diary, mismatched energy windows or care flag; prioritize adequate nutrition and recovery. Missing is not zero. Full reports are not the short meal-log confirmation.';
 
 // Exact aliases, not a substring match (a bench dip is not a parallel-bar dip).
@@ -50,7 +53,7 @@ export function methodFor(profile = {}, requested = null) {
 }
 
 export function professionalReport({ profile={}, goals=[], day={}, scored=[], week=null,
-  flags=[], ready=null, coach=null, today=null }={}) {
+  flags=[], ready=null, coach=null, today=null, markerRows=[], markerStatus='not_read', memory=[], retrievedAt=null }={}) {
   const d=day.device || {}, food=day.food || {}, training=day.training || {};
   const recent = d.fresh || null;
   // A legacy note can surface a preference, never certify that it is current.
@@ -62,34 +65,59 @@ export function professionalReport({ profile={}, goals=[], day={}, scored=[], we
     target:g.target_value ?? g.target ?? null, direction:g.direction || null }));
   const open=!!today && day.date===today;
   const complete=food.log_complete === true && !food.meals_uncounted;
+  const logFailed = day.read_status?.log === 'failed';
+  const items = (day.log||[]).filter(e=>e.type==='food'||e.type==='drink');
+  const totals = food.meals>0 ? Object.fromEntries(nutrients.map(k=>[k,
+    items.length ? (items.some(e=>e[k]!=null) ? food[k]??null : null) : (k==='calories' && food.meals_uncounted===food.meals ? null : food[k]??null)])) : null;
+  const nutrientCompleteness = Object.fromEntries(nutrients.map(k=>[k,
+    !items.length || items.every(e=>e[k]==null) ? 'missing' :
+    items.some(e=>e[k]==null) ? 'partial' : 'recorded']));
+  const markers = markerNames.map(metric => {
+    const rows = markerRows.filter(r=>r.metric===metric && r.local_date<=day.date &&
+      r.value!=null && r.value!=='' && Number.isFinite(Number(r.value)))
+      .sort((a,b)=>String(a.local_date).localeCompare(String(b.local_date)) ||
+        String(a.measured_at||'').localeCompare(String(b.measured_at||'')));
+    const latest=rows.at(-1), prior=rows.filter(r=>r.local_date<latest?.local_date).at(-1);
+    return latest ? {metric,value:Number(latest.value),unit:latest.unit,date:latest.local_date,
+      as_of:latest.measured_at||null,today:latest.local_date===day.date,source:latest.source||null,
+      prior:prior?{value:Number(prior.value),date:prior.local_date}:null} : {metric,value:null,date:null};
+  });
   return {
-    version:1,
+    version:2,
     order:['plan','nutrition','training','activity','recovery','progress','data_quality'],
     plan:{objective:objective && objective.metric !== 'weight_kg' ? objective.goal : null,
       objective_status:objective && objective.metric !== 'weight_kg' ? 'saved' : 'confirm',
       previously_noted_objective:legacy,
       objective_question:objective && objective.metric !== 'weight_kg' ? null : 'Confirm your primary training outcome before prescribing a programme.',
       method, training_age:profile.training_age||null, training_days:profile.train_days??null,
-      equipment:profile.equipment||[], coach_state:coach?.state||null},
-    nutrition:{items:(day.log||[]).filter(e=>e.type==='food'||e.type==='drink').map(e=>({
+      equipment:profile.equipment||[], coach_state:coach?.state||null,
+      restrictions:memory.filter(m=>['injury','health'].includes(m.category)).map(m=>m.fact),
+      dietary_constraints:profile.dietary||[]},
+    nutrition:{items:items.map(e=>({
       at:e.at,description:e.summary,calories:e.calories??null,protein_g:e.protein_g??null,
       carbs_g:e.carbs_g??null,fat_g:e.fat_g??null,sugar_g:e.sugar_g??null,
       fibre_g:e.fibre_g??null,sat_fat_g:e.sat_fat_g??null,estimated:e.estimated??null})),
-      totals:food.meals>0 ? {calories:food.calories??null,protein_g:food.protein_g??null,
-        carbs_g:food.carbs_g??null,fat_g:food.fat_g??null,sugar_g:food.sugar_g??null,fibre_g:food.fibre_g??null} : null,
-      completeness:open?'day_in_progress':complete?'confirmed_complete':'unconfirmed',
+      totals, nutrient_completeness:nutrientCompleteness, estimated:food.estimated??null,
+      uncounted:food.meals_uncounted??null,
+      completeness:logFailed?'read_failed':open?'day_in_progress':complete?'confirmed_complete':'unconfirmed',
       care_review:flags.length>0},
-    training:{sessions:training.sessions??null,minutes:training.minutes??null,
+    training:{sessions:logFailed?null:training.sessions??null,minutes:logFailed?null:training.minutes??null,
       volume_kg:training.volume_kg??null,muscles:training.muscles||[],
       entries:training.entries||[], summaries:training.summaries||[]},
     activity:{steps:d.steps??null,distance_km:d.distance_km??null,exercise_minutes:d.active_minutes??null,
-      active_energy_kcal:d.active_calories??null,recorded_energy:d.recorded_energy??null},
+      stand_minutes:d.stand_minutes??null,stand_hours:d.stand_hours??null,flights:d.flights??null,
+      active_energy_kcal:d.active_calories??null,resting_energy_kcal:d.resting_so_far??null,
+      recorded_energy:d.recorded_energy??null, logged_activity:day.activity?.entries||[]},
+    body:day.body||{},
     recovery:{sleep_minutes:d.sleep_minutes??null,resting_hr:d.resting_hr??null,
-      hrv:d.hrv??null,readings:d.readings||[],readiness:ready||null,
+      hrv:d.hrv??null,readings:d.readings||[],markers,readiness:ready||null,
       flags:flags.map(f=>({flag:f.flag,detail:f.detail,guidance:f.guidance}))},
     progress:{goals:safeGoals,scored:scored.filter(g=>!['calories','weight_kg'].includes(g.metric)),week},
     data_quality:{date:day.date||null,day_open:open,wearable_as_of:d.as_of??null,
-      freshness:recent,sources:d.sources||[],wearable_status:d.steps!=null||d.active_calories!=null?'available':'missing',
+      freshness:recent,sources:d.sources||[],retrieved_at:retrievedAt,
+      log_status:day.read_status?.log||'not_reported',marker_status:markerStatus,
+      wearable_status:day.read_status?.wearable==='failed'?'read_failed':
+        d.steps!=null||d.active_calories!=null||d.readings?.length?'available':'missing',
       energy_balance_status:open||!complete||flags.length?'withheld_pending_complete_data_and_recovery_review':'review_matched_source_windows',
       note:'Missing values are unknown. A workout is part of an aggregate active-energy total, never an additional burn. Host-only data is separate until a successful import.'},
     render:COACH_CONTRACT

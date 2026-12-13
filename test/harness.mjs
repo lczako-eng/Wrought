@@ -20586,6 +20586,17 @@ await test('9pm check-in is a safe, editable snapshot even without a model', asy
   assert.doesNotMatch(later.text, /1,900/);
 });
 
+await test('daily report retries each source and distinguishes an empty log from failed retrieval', async () => {
+  const { readReportSource } = await import('../netlify/functions/lib/wrought.js');
+  let attempts = 0;
+  const result = await readReportSource(async () => ++attempts===1 ? {error:{message:'gateway'}} : {data:[]});
+  assert.equal(attempts,2);
+  assert.deepEqual(result,{status:'read',data:[]});
+  attempts=0;
+  assert.deepEqual(await readReportSource(async()=>{attempts++;throw Error('offline');}),{status:'failed',data:[]});
+  assert.equal(attempts,2);
+});
+
 // ── Report ──────────────────────────────────────────────────────────────────
 
 console.log(results.join('\n'));

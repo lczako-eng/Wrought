@@ -19,7 +19,7 @@ import {
   getAuthUser, AuthUnavailable, newToken, hashToken,
   localDateFor, localMinutesFor, clockString, humanDuration, addDays, daysBetween,
   sayWeight, sayWeightDelta, sayLength, lbToKg, inToCm, kgToLb,
-  getProfile, getMemory, getGoals, getWindow, windowStatus,
+  getProfile, getMemory, getGoals, reportMarkers, getWindow, windowStatus,
   dayFacts, rangeFacts, summariseRange, scoreGoals, careFlags, CARE_WINDOW_DAYS, lastDays,
   parseLog, eventsFromClient, parseIfJson, normaliseEventType, needsMacros, uncountedFood, macrosMissing, needsDuration, matchEntries, duplicateItems, setupNeeded, insertEvents, eventTimestamp, writeVerdict, rememberFact,
   fastLength, fastingSummary, macroLine, itemFigures, clock12, validTimezone,
@@ -472,14 +472,21 @@ const TOOLS = [
   {
     name: 'sync_health_snapshot',
     title: 'Save a connected Health daily summary',
-    description: 'If the user explicitly authorizes importing their connected Health data into Wrought, use the host Health tools to obtain de-duplicated daily steps, active energy and resting energy, then save those exact daily aggregates here. Never estimate, sum overlapping device samples, or use a missing value as zero. After the confirmed save, read get_day. If Health is unavailable or consent unclear, do not import. This is assistant-mediated on-demand sync, not background access.',
+    description: 'If the user explicitly authorizes importing their connected Health data into Wrought, use the host Health tools to obtain de-duplicated daily steps, active energy and resting energy, then save those exact daily aggregates here. Include optional deduplicated distance, exercise, stand, flights, sleep totals when actually available, and latest dated VO2 max/heart-rate/HRV measurements with their true sample timestamps. Never estimate, sum overlapping device samples, or use a missing value as zero. After the confirmed save, read get_day. If Health is unavailable or consent unclear, do not import. This is assistant-mediated on-demand sync, not background access.',
     inputSchema: {type:'object', properties:{
       authorized:{type:'boolean',description:'True only for explicit user authorization to transfer these daily totals into their Wrought account.'},
       date:{type:'string',description:'Local YYYY-MM-DD of the aggregate.'},
       window_start:{type:'string',description:'Actual start of the local-day aggregation window, ISO timestamp with offset.'},
       as_of:{type:'string',description:'ISO timestamp with offset of the actual Health retrieval; never use the bucket start as retrieval time.'},
       final:{type:'boolean',description:'True only for an already closed local day queried over its full window; false for today.'},
-      steps:{type:'integer',minimum:0}, active_calories:{type:'number',minimum:0}, resting_calories:{type:'number',minimum:0}
+      steps:{type:'integer',minimum:0}, active_calories:{type:'number',minimum:0}, resting_calories:{type:'number',minimum:0},
+      distance_km:{type:'number',minimum:0}, active_minutes:{type:'number',minimum:0},
+      stand_minutes:{type:'number',minimum:0}, flights:{type:'integer',minimum:0},
+      sleep_minutes:{type:'number',minimum:0,description:'Deduplicated asleep minutes attributed to the local wake date; omit if unavailable.'},
+      observations:{type:'array',maxItems:30,items:{type:'object',properties:{
+        metric:{type:'string',enum:['vo2max','resting_hr','hrv','walking_hr','hr_recovery','six_min_walk']},
+        value:{type:'number',exclusiveMinimum:0},measured_at:{type:'string',description:'Exact original sample timestamp with offset, not the retrieval timestamp.'}
+      },required:['metric','value','measured_at'],additionalProperties:false}}
     },required:['authorized','date','window_start','as_of','steps','active_calories','resting_calories'],additionalProperties:false},
     annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:true,openWorldHint:false},
   },
@@ -3876,10 +3883,11 @@ async function brief(args, user) {
   // or the steps.
   const left = date === today || day.food?.log_complete !== true || flags.length ? null : await leftFor(user.id, profile, date, { day, flags, burn: wholeDayBurn({ balance, day, partial: date === today }) }).catch(() => null);
   const wholeDay = dayReadout({ day, balance, receipt, scored, week: facts.training_week, date, today, flags, left });
+  const markers = await reportMarkers(user.id, date);
 
   return {
     date, kind, facts, verdict,
-    professional_report: professionalReport({ profile, goals, day, scored, week:facts.training_week, flags, ready:facts.readiness, coach, today }),
+    professional_report: professionalReport({ profile, goals, day, scored, week:facts.training_week, flags, ready:facts.readiness, coach, today, memory, markerRows:markers.data, markerStatus:markers.status, retrievedAt:new Date().toISOString() }),
     receipt,
     // With a written verdict the verdict is prose the model relays, so the
     // card is the stamp alone: BRIEF and the day it is about.
@@ -3959,13 +3967,14 @@ async function fullDayRead(userId, profile, date, { day: known = null } = {}) {
   // now. A window is not a memory.
   // One batch: with the day already in hand (every write door has it) the
   // burn and the plan are read beside everything else, not after it.
-  const [day, goals, range, careRange, knownBalance, facts] = await Promise.all([
+  const [day, goals, range, careRange, knownBalance, facts, markers, memory] = await Promise.all([
     known ? Promise.resolve(known) : dayFacts(userId, profile, date),
     getGoals(userId),
     rangeFacts(userId, profile, addDays(date, -29), date),
     date === today ? Promise.resolve(null) : rangeFacts(userId, profile, addDays(today, -(CARE_WINDOW_DAYS - 1)), today),
     known ? balanceFor(userId, profile, date, known) : Promise.resolve(null),
     date === today ? planFacts(userId).catch(() => null) : Promise.resolve(null),
+    reportMarkers(userId, date), getMemory(userId),
   ]);
   const balance = knownBalance || await balanceFor(userId, profile, date, day);
   const summary = summariseRange(range, profile);
@@ -3980,7 +3989,7 @@ async function fullDayRead(userId, profile, date, { day: known = null } = {}) {
   // resting half or a watch's so-far called "the whole day".
   const left = date === today || day.food?.log_complete !== true || flags.length ? null : await leftFor(userId, profile, date, { day, flags, facts, burn: wholeDayBurn({ balance, day, partial: date === today }) }).catch(() => null);
   return { day, balance, receipt, scored, week, flags, left,
-           professional_report: professionalReport({ profile, goals, day, scored, week, flags, ready:readiness({days:range.days,today:date}), today }),
+           professional_report: professionalReport({ profile, goals, day, scored, week, flags, ready:readiness({days:range.days,today:date}), today, memory, markerRows:markers.data, markerStatus:markers.status, retrievedAt:new Date().toISOString() }),
            read: dayReadout({ day, balance, receipt, scored, week, date, today, flags, left }) };
 }
 

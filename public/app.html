@@ -838,6 +838,7 @@ svg.ser .cursor { transition: opacity var(--quick) var(--ease); }
   font-family: var(--serif); font-size: clamp(16px, 2.4vw, 19px); line-height: 1.6;
   border-left: 2px solid var(--heat-2); padding-left: 18px; color: var(--bright);
 }
+.verdict.daily-report { white-space: pre-wrap; overflow-wrap: anywhere; font-family: inherit; font-size: 14px; }
 .stamp {
   font-family: var(--mono); font-size: 10.5px; letter-spacing: .16em;
   text-transform: uppercase; color: var(--ash-dim);
@@ -8631,6 +8632,19 @@ function dailyCloseGoal(g, food) {
 }
 
 function dailyClosePanel(d) {
+  // A full nightly snapshot contains factual nutrition and sensor data, not
+  // a scorecard or calorie target. It remains readable during a care review.
+  // The date and retrieval timestamp are inside the report: later edits may
+  // have changed the live record below. Never present yesterday as today.
+  const saved = d.latest_verdict;
+  if (saved?.local_date === d.today?.date && saved?.verdict?.startsWith('WROUGHT — Daily coaching report')) {
+    return `<section class="panel nofold daily-close" id="daily-close">
+      <div class="dc-head"><span class="dc-kicker">WROUGHT / Daily coaching report</span>
+        <span class="dc-date">${esc(saved.local_date)}</span></div>
+      <p class="dc-sub">Scheduled snapshot. Today's live log below remains editable.</p>
+      <p class="verdict daily-report">${esc(saved.verdict)}</p>
+    </section>`;
+  }
   // A care flag owns the screen just as it owns the notification. Never put a
   // polished scorecard beside the line that is meant to stop coaching.
   if ((d.care_flags || []).length) return '';
@@ -8922,10 +8936,10 @@ function render(d) {
   out.push(readinessPanel(d));
 
   // Summary before detail: the verdict and today, then everything else.
-  if (d.latest_verdict?.verdict) {
+  if (d.latest_verdict?.verdict && !(location.hash === '#daily-close' && d.latest_verdict.local_date === d.today?.date && d.latest_verdict.verdict.startsWith('WROUGHT — Daily coaching report'))) {
     out.push(`<section class="panel">
       <span class="stamp">${esc(d.latest_verdict.kind)} read · ${esc(d.latest_verdict.local_date)}</span>
-      <p class="verdict">${esc(d.latest_verdict.verdict)}</p>
+      <p class="verdict${d.latest_verdict.verdict.startsWith('WROUGHT — Daily coaching report') ? ' daily-report' : ''}">${esc(d.latest_verdict.verdict)}</p>
     </section>`);
   }
 
