@@ -28,3 +28,12 @@ assert.equal(stored.size,3);
 const bad={from(){return {async upsert(){return {error:{message:'test'}}}}}};
 assert.equal((await saveHealthSnapshot(bad,a,'u','America/Toronto',now)).error,'health_snapshot_write_failed');
 console.log('Host Health snapshot tests passed');
+const extended={...a,distance_km:3.23,stand_minutes:112,active_minutes:17,flights:4,
+  observations:[{metric:'vo2max',value:33.7,measured_at:'2026-06-01T10:54:00-04:00'}]};
+const extraRows=validate(extended).rows;
+assert.equal(extraRows.length,8);
+assert.equal(extraRows.find(r=>r.metric==='vo2max').local_date,'2026-06-01');
+assert.equal(extraRows.find(r=>r.metric==='distance_km').value,3.23);
+assert.equal(validate({...extended,active_minutes:1500}).error,'invalid_active_minutes');
+assert.equal(validate({...extended,observations:[{metric:'vo2max',value:33.7,measured_at:a.window_start.replace('02T','03T')}]}).error,'invalid_observation_timestamp');
+assert.equal(reconcileHealthTotals([...extraRows,{...extraRows.find(r=>r.metric==='distance_km'),source:'wrought_ios',value:2,created_at:'2026-06-02T17:00:00Z'}]).filter(r=>r.metric==='distance_km').length,1);

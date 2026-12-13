@@ -575,15 +575,39 @@ export function deviceClock(mets = [], { timezone = 'UTC', date = null, open = t
   };
 }
 
+export async function readReportSource(query) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const result = await query();
+      if (result && !result.error && Array.isArray(result.data))
+        return { data: result.data, status: 'read' };
+    } catch { /* retry once */ }
+  }
+  return { data: [], status: 'failed' };
+}
+
+// Latest measured performance markers, restricted to the report date.
+// A sparse metric (VO2 max in particular) need not be recorded every day.
+export function reportMarkers(userId, date) {
+  return readReportSource(() => supabase.from('wrought_metrics')
+    .select('metric,value,unit,local_date,measured_at,source')
+    .eq('user_id', userId).in('metric',['vo2max','resting_hr','hrv','hr_recovery','walking_hr','six_min_walk'])
+    .gte('local_date',addDays(date,-90)).lte('local_date',date)
+    .order('measured_at',{ascending:false}).limit(2000));
+}
+
 export async function dayFacts(userId, profile, date) {
-  const [{ data: events }, { data: metrics }] = await Promise.all([
-    supabase.from('wrought_events')
+  // Retry each independent source, and distinguish a successful empty read
+  // from a failed read. A gateway error must never become a zero-food day.
+  const [eventRead, metricRead] = await Promise.all([
+    readReportSource(() => supabase.from('wrought_events')
       .select('id, event_type, occurred_at, summary, detail, estimated, source')
-      .eq('user_id', userId).eq('local_date', date).order('occurred_at', { ascending: true }),
-    supabase.from('wrought_metrics')
+      .eq('user_id', userId).eq('local_date', date).order('occurred_at', { ascending: true })),
+    readReportSource(() => supabase.from('wrought_metrics')
       .select('metric, value, unit, measured_at, source_ref, source, created_at')
-      .eq('user_id', userId).eq('local_date', date),
+      .eq('user_id', userId).eq('local_date', date)),
   ]);
+  const events = eventRead.data, metrics = metricRead.data;
 
   // A shift the database refused to type is still a shift. Promoted here, at
   // the boundary, so every filter below sees what the row MEANS rather than
@@ -685,6 +709,7 @@ export async function dayFacts(userId, profile, date) {
 
   return {
     date,
+    read_status: { log: eventRead.status, wearable: metricRead.status },
     logged: evs.length > 0 || mets.length > 0,
     entries: evs.length,
     food: {
@@ -719,7 +744,7 @@ export async function dayFacts(userId, profile, date) {
       summaries: workouts.map(w => w.summary),
       // The rows themselves, so the burn can be worked out from a watch's own
       // figure where there is one and from the minutes where there is not.
-      entries: workouts.map(w => ({ id: w.id, event_type: 'workout', summary: w.summary, detail: w.detail || {} })),
+      entries: workouts.map(w => ({ id: w.id, event_type: 'workout', summary: w.summary, at: clockString(localMinutesFor(profile.timezone,new Date(w.occurred_at))), detail: w.detail || {} })),
       say: workouts.length
         ? `${workouts.length} session${workouts.length === 1 ? '' : 's'}, ${trainedMinutes} min` +
           (muscles.length ? ` — ${muscles.join(', ')}` : '')
@@ -784,6 +809,9 @@ export async function dayFacts(userId, profile, date) {
       resting_projected: restingWholeDay != null && restingSoFar != null && restingWholeDay !== restingSoFar,
       distance_km: metricSum('distance_km'),
       active_minutes: metricSum('active_minutes'),
+      stand_minutes: metricSum('stand_minutes'),
+      stand_hours: metricSum('stand_hours'),
+      flights: metricSum('flights'),
       resting_hr: metricAvg('resting_hr'),
       hrv: metricAvg('hrv'),
       sleep_minutes: sleepMin,
@@ -810,6 +838,8 @@ export async function dayFacts(userId, profile, date) {
           unit: rows[0].unit || '',
           samples: rows.length,
           cumulative,
+          as_of: rows.map(m => m.measured_at).filter(Boolean).sort().slice(-1)[0] || null,
+          sources: [...new Set(rows.map(m => m.source).filter(Boolean))],
         };
       }).sort((a, b) => a.metric.localeCompare(b.metric)),
       sources: [...new Set(mets.map(m => m.metric))].length ? [...new Set(evs.concat(mets).map(x => x.source).filter(Boolean))] : [],
